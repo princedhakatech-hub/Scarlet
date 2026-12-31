@@ -47,6 +47,8 @@ class MainActivity : Activity() {
     private var pendingMode: String = "open"
     private var pendingShareText: String? = null
     private var pendingConfirmCmd: String? = null
+    private var pendingPermRetry: Triple<String, String, String>? = null
+    private var queuedLockedShare: String? = null
     private val sessions = mutableListOf(TerminalView.SessionState())
     private var activeSessionIdx = 0
 
@@ -311,14 +313,51 @@ class MainActivity : Activity() {
         if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
         val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() } ?: return
         intent.action = Intent.ACTION_MAIN
+        // Strict Lock Screen isolation: never leak or surface shared content while locked!
+        if (prefs.isLocked) {
+            queuedLockedShare = shared
+            return
+        }
+        presentSharePrompt(shared)
+    }
+
+    private fun presentSharePrompt(shared: String) {
         pendingShareText = shared
         pendingMatches = emptyList()
+        pendingContacts = emptyList()
         pendingMode = "share"
         terminalView.appendOutput(
             "shared text: \"${shared.take(80)}\"\n" +
                 "  [1] save note   [2] qr   [3] copy   [4] open url   [5] cancel"
         )
         terminalView.setContextHint("share: pick [1-5] or ESC to cancel")
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val granted = grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+        when (requestCode) {
+            REQ_PERM_CONTACTS -> {
+                val retry = pendingPermRetry
+                pendingPermRetry = null
+                if (granted && retry != null) {
+                    handleContactCommand(retry.first, retry.second, retry.third)
+                } else if (!granted) {
+                    terminalView.appendOutput("[warn] Contacts permission denied — numeric calls still work")
+                }
+            }
+            REQ_PERM_SOS -> {
+                if (granted) {
+                    terminalView.appendOutput("[ok] location granted — future SOS messages include GPS link")
+                } else {
+                    terminalView.appendOutput("[warn] location denied — SOS will still send SMS & dial")
+                }
+            }
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -448,24 +487,28 @@ class MainActivity : Activity() {
     }
 
     private fun openConfig() {
+        if (prefs.isLocked) return
         closeOverlays()
         configView.rebuild()
         configView.visibility = View.VISIBLE
     }
 
     private fun openEditor(name: String) {
+        if (prefs.isLocked) return
         closeOverlays()
         editorView.openFile(name)
         editorView.visibility = View.VISIBLE
     }
 
     private fun showOnboarding() {
+        if (prefs.isLocked) return
         closeOverlays()
         onboardingView.refresh()
         onboardingView.visibility = View.VISIBLE
     }
 
     private fun openDashboard() {
+        if (prefs.isLocked) return
         closeOverlays()
         dashboardView.refresh()
         dashboardView.visibility = View.VISIBLE
@@ -536,6 +579,10 @@ class MainActivity : Activity() {
             terminalView.animate().alpha(1f).setDuration(120L).start()
         }
         terminalView.appendOutput("[ok] unlocked (#${prefs.unlockCount})")
+        queuedLockedShare?.let {
+            queuedLockedShare = null
+            presentSharePrompt(it)
+        }
         if (!prefs.onboardingDone) showOnboarding()
     }
 
@@ -970,6 +1017,7 @@ class MainActivity : Activity() {
                     )
                 } else terminalView.appendOutput(res.message)
             }
+            ScarletNative.ACTION_UNKNOWN -> terminalView.appendOutput("[err] ${res.message}")
             else -> terminalView.appendOutput("[err] ${res.message}")
         }
 
@@ -1099,8 +1147,9 @@ class MainActivity : Activity() {
             return
         }
         if (!ScarletContacts.hasReadContacts(this)) {
+            pendingPermRetry = Triple(mode, q, msg)
             requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), REQ_PERM_CONTACTS)
-            terminalView.appendOutput("[warn] grant Contacts permission once, then rerun `$mode $q`")
+            terminalView.appendOutput("[warn] grant Contacts permission to continue `$mode $q`")
             return
         }
         val matches = ScarletContacts.searchContacts(this, q)

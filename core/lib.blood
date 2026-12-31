@@ -140,7 +140,7 @@ fn pack(action: u64, src: [u8], mut out: [u8]) -> u64 {
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.5", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.6", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
@@ -261,6 +261,12 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         }
         if eq_bytes_ci(tok1, "sh") {
             return pack(8u64, "usage: sh <command>", mut out)
+        }
+        if eq_bytes_ci(tok1, "unalias") {
+            return pack(8u64, "usage: unalias <name>", mut out)
+        }
+        if eq_bytes_ci(tok1, "unmacro") {
+            return pack(8u64, "usage: unmacro <name>", mut out)
         }
         if eq_bytes_ci(tok1, "diag") {
             return pack(20u64, "", mut out)

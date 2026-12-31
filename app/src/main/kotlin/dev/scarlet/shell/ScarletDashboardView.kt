@@ -21,6 +21,8 @@ class ScarletDashboardView(
 ) : LinearLayout(context) {
 
     private val bodyView: TextView
+    private val titleView: TextView
+    private val topDivider: android.view.View
 
     init {
         orientation = VERTICAL
@@ -31,12 +33,13 @@ class ScarletDashboardView(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
         }
-        header.addView(TextView(context).apply {
+        titleView = TextView(context).apply {
             text = "SCARLET :: DIAGNOSTICS & STATS"
             typeface = ScarletPalette.MONO_BOLD
             textSize = 12.5f
             setTextColor(ScarletPalette.SCARLET_BRIGHT)
-        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }
+        header.addView(titleView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         header.addView(TextView(context).apply {
             text = "[CLOSE]"
             typeface = ScarletPalette.MONO_BOLD
@@ -46,7 +49,8 @@ class ScarletDashboardView(
             setOnClickListener { onClose() }
         })
         addView(header)
-        addView(ScarletPalette.dividerLine(context), LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
+        topDivider = ScarletPalette.dividerLine(context)
+        addView(topDivider, LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
 
         val scroll = ScrollView(context).apply { setBackgroundColor(ScarletPalette.BLACK) }
         bodyView = TextView(context).apply {
@@ -63,6 +67,8 @@ class ScarletDashboardView(
 
     fun refresh() {
         setBackgroundColor(ScarletPalette.BLACK)
+        titleView.setTextColor(ScarletPalette.SCARLET_BRIGHT)
+        topDivider.setBackgroundColor(ScarletPalette.BORDER_DIM)
         val bat = actions.batteryPercent()
         val batBar = ScarletPalette.asciiBar(bat / 100f, 14)
 

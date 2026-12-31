@@ -86,10 +86,10 @@ object ScarletBackup {
         root.optJSONObject("aliases")?.let { obj ->
             val map = mutableMapOf<String, String>()
             val keys = obj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                val v = obj.optString(k, "")
-                if (k.isNotBlank() && v.isNotBlank()) {
+            while (keys.hasNext() && map.size < 100) {
+                val k = keys.next().trim()
+                val v = obj.optString(k, "").trim()
+                if (k.isNotEmpty() && k.length <= 32 && !k.contains(' ') && v.isNotEmpty() && v.length <= 200) {
                     map[k] = v
                     restoredAliases++
                 }
@@ -101,10 +101,10 @@ object ScarletBackup {
         root.optJSONObject("macros")?.let { obj ->
             val map = mutableMapOf<String, String>()
             val keys = obj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                val v = obj.optString(k, "")
-                if (k.isNotBlank() && v.isNotBlank()) {
+            while (keys.hasNext() && map.size < 100) {
+                val k = keys.next().trim()
+                val v = obj.optString(k, "").trim()
+                if (k.isNotEmpty() && k.length <= 32 && !k.contains(' ') && v.isNotEmpty() && v.length <= 240) {
                     map[k] = v
                     restoredMacros++
                 }

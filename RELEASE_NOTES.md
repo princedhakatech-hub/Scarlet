@@ -1,8 +1,7 @@
-# SCARLET v0.0.5 — Contacts, Live Notifications, Voice, Shizuku & SOS
+# SCARLET v0.0.6 — End-to-End Connectivity Audit & Hardening
 
-- **Contacts & Calling (`call`, `contact`, `sms`, `wa`)** with fuzzy `[1..6]` disambiguation and strictly on-demand `READ_CONTACTS` / `CALL_PHONE` permissions (defaults to safe dialer/compose intents)
-- **Live Notifications in Console (`notif`, `notif <app>`, `notif clear [id]`, `notif setup`)** via `ScarletNotifService` (`NotificationListenerService`)
-- **Voice-to-Command (`voice`)** using Android's `RecognizerIntent` (zero `RECORD_AUDIO` permission!) with `[y/N]` confirmation on call/SMS/SOS commands
-- **Shizuku Bridge (`sh <cmd>`)** with clean timeout & zero-crash setup instructions when Shizuku/`rish` is absent
-- **Emergency SOS (`sos`, `sos set <num>`)** with mandatory `[y/N]` confirmation, optional last-known GPS coordinates, prefilled/direct SMS, and dialer handoff
-- All 11 selected features complete (`#3, #4, #5, #6, #9, #11, #12, #13, #14, #16, #17`) — zero `READ_PHONE_STATE`, zero `RECORD_AUDIO`
+- Added `onRequestPermissionsResult()` handling so granting `READ_CONTACTS` automatically retries the pending `call`/`contact`/`sms`/`wa` command, and granting GPS confirms readiness for SOS
+- Closed **Lock Screen isolation gaps**: strictly guarded `openConfig()`, `openEditor()`, `showOnboarding()`, `openDashboard()`, and `handleShareIntent()` with `prefs.isLocked` checks (shared text queues silently until unlocked!)
+- Added explicit `ACTION_UNKNOWN` branch in `MainActivity.kt` (all 45 Blood action codes `0..44` explicitly handled) + `unalias`/`unmacro` missing-argument usage hints in Blood core and Kotlin fallback
+- Added live header/divider theme re-tinting on `ScarletDashboardView`, `ScarletOnboardingView`, and `ScarletDrawerView`
+- Tightened `ScarletBackup` import validation (key length/whitespace guards + 100-entry cap on aliases/macros)

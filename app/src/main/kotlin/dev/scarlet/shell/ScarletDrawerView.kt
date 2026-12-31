@@ -29,6 +29,8 @@ class ScarletDrawerView(
 
     private val panel: LinearLayout
     private val content: LinearLayout
+    private val titleView: TextView
+    private val topDivider: View
 
     init {
         // Semi-transparent OLED backdrop tap-to-dismiss
@@ -50,15 +52,16 @@ class ScarletDrawerView(
             isClickable = true
         }
 
-        val header = TextView(context).apply {
+        titleView = TextView(context).apply {
             text = "SCARLET :: DRAWER"
             typeface = ScarletPalette.MONO_BOLD
             textSize = 12.5f
             setTextColor(ScarletPalette.SCARLET_BRIGHT)
             setPadding(dp(16f), dp(16f), dp(16f), dp(12f))
         }
-        panel.addView(header)
-        panel.addView(ScarletPalette.dividerLine(context), LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
+        panel.addView(titleView)
+        topDivider = ScarletPalette.dividerLine(context)
+        panel.addView(topDivider, LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
 
         val scroll = ScrollView(context)
         content = LinearLayout(context).apply {
@@ -72,6 +75,8 @@ class ScarletDrawerView(
     }
 
     fun populate(sessionCount: Int, activeSessionIdx: Int) {
+        titleView.setTextColor(ScarletPalette.SCARLET_BRIGHT)
+        topDivider.setBackgroundColor(ScarletPalette.BORDER_DIM)
         panel.background = ScarletPalette.boxDrawable(
             fill = ScarletPalette.BLACK,
             stroke = ScarletPalette.BORDER_KEY,

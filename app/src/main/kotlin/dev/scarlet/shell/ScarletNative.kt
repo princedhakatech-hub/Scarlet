@@ -262,6 +262,8 @@ object ScarletNative {
                 "contact" -> RouteResult(ACTION_UNKNOWN, "usage: contact <name>", false)
                 "sms", "wa" -> RouteResult(ACTION_UNKNOWN, "usage: sms|wa <who> <msg>", false)
                 "sh" -> RouteResult(ACTION_UNKNOWN, "usage: sh <command>", false)
+                "unalias" -> RouteResult(ACTION_UNKNOWN, "usage: unalias <name>", false)
+                "unmacro" -> RouteResult(ACTION_UNKNOWN, "usage: unmacro <name>", false)
                 "diag" -> RouteResult(ACTION_DIAG, "", false)
                 "sysinfo", "si" -> RouteResult(ACTION_TEXT, "SCARLET shell | fallback mode", false)
                 "apps" -> RouteResult(ACTION_APPS, "", false)
