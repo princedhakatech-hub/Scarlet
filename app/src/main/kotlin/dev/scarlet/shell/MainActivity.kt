@@ -189,7 +189,19 @@ class MainActivity : Activity() {
             prefs = prefs,
             actions = actions,
             onSettingsChanged = { applyPreferences() },
-            onExportJson = { json -> terminalView.appendOutput("config export:\n$json") },
+            onExportJson = { token ->
+                if (token == "SAF_EXPORT") {
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_TITLE, "scarlet-backup.json")
+                    }
+                    runCatching { startActivityForResult(intent, REQ_EXPORT_BACKUP) }
+                        .onFailure { terminalView.appendOutput("[err] file picker unavailable") }
+                } else {
+                    terminalView.appendOutput("config export:\n$token")
+                }
+            },
             onOpenSetup = { showOnboarding() },
             onClose = { closeOverlays() }
         ).apply { visibility = View.GONE }
@@ -253,7 +265,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.3"
+        }.getOrNull() ?: "0.0.7"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -310,7 +322,7 @@ class MainActivity : Activity() {
     }
 
     private fun handleShareIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
+        if (intent?.action != Intent.ACTION_SEND || intent.type?.startsWith("text/plain") != true) return
         val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() } ?: return
         intent.action = Intent.ACTION_MAIN
         // Strict Lock Screen isolation: never leak or surface shared content while locked!
@@ -970,7 +982,7 @@ class MainActivity : Activity() {
                         .onFailure { terminalView.appendOutput("[err] file picker unavailable") }
                 }
             }
-            ScarletNative.ACTION_SCRIPT -> handleScriptCommand(res.message)
+            ScarletNative.ACTION_SCRIPT -> handleScriptCommand(res.message, depth)
             ScarletNative.ACTION_CALL -> handleContactCommand("call", res.message, "")
             ScarletNative.ACTION_CONTACT -> handleContactCommand("contact", res.message, "")
             ScarletNative.ACTION_SMS -> {
@@ -1084,7 +1096,7 @@ class MainActivity : Activity() {
         terminalView.appendOutput("[ok] macro $k -> $v")
     }
 
-    private fun handleScriptCommand(arg: String) {
+    private fun handleScriptCommand(arg: String, callerDepth: Int = 0) {
         val parts = arg.trim().split(Regex("\\s+"), limit = 2)
         val op = parts.getOrNull(0)?.lowercase(Locale.ROOT).orEmpty()
         val name = parts.getOrNull(1)?.trim().orEmpty()
@@ -1124,7 +1136,8 @@ class MainActivity : Activity() {
                 val status = scripts.run(
                     name = name,
                     onEcho = { msg -> terminalView.appendOutput(msg) },
-                    onCommand = { cmd -> executeCommand(cmd, depth = 1) }
+                    onCommand = { cmd, nextDepth -> executeCommand(cmd, depth = nextDepth) },
+                    callerDepth = callerDepth
                 )
                 terminalView.appendOutput(status)
             }
@@ -1182,6 +1195,9 @@ class MainActivity : Activity() {
                 } else terminalView.appendOutput("[err] sms app unavailable")
             }
             "wa" -> {
+                if (!c.phone.startsWith("+")) {
+                    terminalView.appendOutput("[warn] tip: include country code (e.g. +91...) for wa.me")
+                }
                 if (ScarletContacts.openWhatsApp(this, c.phone, msg)) {
                     terminalView.appendOutput("opening whatsapp to ${c.name}...")
                 } else terminalView.appendOutput("[err] whatsapp unavailable")
@@ -1240,6 +1256,17 @@ class MainActivity : Activity() {
             }
             prefs.sosNumber = num
             terminalView.appendOutput("[ok] SOS number saved: $num")
+            val hasLoc = checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!hasLoc) {
+                requestPermissions(
+                    arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.ACCESS_FINE_LOCATION),
+                    REQ_PERM_SOS
+                )
+                terminalView.appendOutput("[warn] grant location now so future SOS includes GPS link")
+            }
             return
         }
         if (prefs.sosNumber.isBlank()) {

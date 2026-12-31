@@ -12,6 +12,9 @@ import java.util.Locale
 /**
  * Feature #6: Live unread notifications feed inside Scarlet (`notif`).
  * Zero dangerous runtime permissions — user opts in once via `notif setup`.
+ *
+ * v0.0.7 fix: assigns sequential 1..N IDs POST-filter and caches a thread-safe
+ * snapshot (`id -> key`) so `notif clear <id>` always dismisses the exact displayed item!
  */
 class ScarletNotifService : NotificationListenerService() {
 
@@ -26,6 +29,8 @@ class ScarletNotifService : NotificationListenerService() {
 
     companion object {
         @Volatile private var instanceRef: WeakReference<ScarletNotifService>? = null
+        private val snapshotLock = Any()
+        private var lastShownKeys: Map<Int, String> = emptyMap()
 
         fun isEnabled(context: Context): Boolean = try {
             val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
@@ -42,25 +47,41 @@ class ScarletNotifService : NotificationListenerService() {
             val f = filter?.trim()?.lowercase(Locale.ROOT).orEmpty()
             return try {
                 val active: Array<StatusBarNotification> = svc.activeNotifications ?: return emptyList()
-                active
+                val filtered = active
                     .filter { !it.isOngoing && it.packageName != context.packageName }
-                    .mapIndexedNotNull { idx, sbn ->
-                        val extras = sbn.notification?.extras ?: return@mapIndexedNotNull null
+                    .mapNotNull { sbn ->
+                        val extras = sbn.notification?.extras ?: return@mapNotNull null
                         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
                         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-                        if (title.isEmpty() && text.isEmpty()) return@mapIndexedNotNull null
+                        if (title.isEmpty() && text.isEmpty()) return@mapNotNull null
                         val label = runCatching {
                             pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString()
                         }.getOrDefault(sbn.packageName.substringAfterLast('.'))
-                        NotifEntry(idx + 1, sbn.key, label, sbn.packageName, title, text)
-                    }
-                    .filter {
-                        f.isEmpty() ||
-                            it.appLabel.lowercase(Locale.ROOT).contains(f) ||
-                            it.pkg.lowercase(Locale.ROOT).contains(f) ||
-                            it.title.lowercase(Locale.ROOT).contains(f)
+                        if (f.isNotEmpty() &&
+                            !label.lowercase(Locale.ROOT).contains(f) &&
+                            !sbn.packageName.lowercase(Locale.ROOT).contains(f) &&
+                            !title.lowercase(Locale.ROOT).contains(f)
+                        ) {
+                            return@mapNotNull null
+                        }
+                        Triple(sbn.key, label, sbn.packageName) to Pair(title, text)
                     }
                     .take(12)
+
+                val entries = filtered.mapIndexed { idx, (meta, content) ->
+                    NotifEntry(
+                        id = idx + 1,
+                        key = meta.first,
+                        appLabel = meta.second,
+                        pkg = meta.third,
+                        title = content.first,
+                        text = content.second
+                    )
+                }
+                synchronized(snapshotLock) {
+                    lastShownKeys = entries.associate { it.id to it.key }
+                }
+                entries
             } catch (_: Throwable) {
                 emptyList()
             }
@@ -70,15 +91,21 @@ class ScarletNotifService : NotificationListenerService() {
             val svc = instanceRef?.get() ?: return false
             return runCatching {
                 svc.cancelAllNotifications()
+                synchronized(snapshotLock) { lastShownKeys = emptyMap() }
                 true
             }.getOrDefault(false)
         }
 
         fun clearIndex(context: Context, indexOneBased: Int): Boolean {
             val svc = instanceRef?.get() ?: return false
-            val item = list(context).firstOrNull { it.id == indexOneBased } ?: return false
+            val key = synchronized(snapshotLock) { lastShownKeys[indexOneBased] }
+                ?: list(context).firstOrNull { it.id == indexOneBased }?.key
+                ?: return false
             return runCatching {
-                svc.cancelNotification(item.key)
+                svc.cancelNotification(key)
+                synchronized(snapshotLock) {
+                    lastShownKeys = lastShownKeys.filterKeys { it != indexOneBased }
+                }
                 true
             }.getOrDefault(false)
         }
@@ -91,6 +118,7 @@ class ScarletNotifService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         instanceRef = null
+        synchronized(snapshotLock) { lastShownKeys = emptyMap() }
         super.onListenerDisconnected()
     }
 

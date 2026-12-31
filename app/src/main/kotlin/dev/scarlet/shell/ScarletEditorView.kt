@@ -25,6 +25,7 @@ class ScarletEditorView(
     private val buffer = StringBuilder()
     private var cursorIdx = 0
     private var dirty = false
+    private var discardArmed = false
     private val undoStack = ArrayDeque<String>()
 
     private val titleView: TextView
@@ -50,7 +51,7 @@ class ScarletEditorView(
         topBar.addView(titleView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         topBar.addView(makeActionChip("UNDO") { undo() })
         topBar.addView(makeActionChip("SAVE") { save() })
-        topBar.addView(makeActionChip("EXIT") { onClose() })
+        topBar.addView(makeActionChip("EXIT") { requestClose() })
         addView(topBar)
         addView(ScarletPalette.dividerLine(context), LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
 
@@ -122,7 +123,7 @@ class ScarletEditorView(
                     "DOWN" -> moveLine(1)
                     "CTRL+s" -> save()
                     "CTRL+z" -> undo()
-                    "ESC" -> onClose()
+                    "ESC" -> requestClose()
                 }
             }
         }).apply {
@@ -149,6 +150,7 @@ class ScarletEditorView(
         cursorIdx = buffer.length
         undoStack.clear()
         dirty = false
+        discardArmed = false
         applyTheme()
         render()
     }
@@ -161,6 +163,7 @@ class ScarletEditorView(
         cursorIdx = buffer.length
         undoStack.clear()
         dirty = false
+        discardArmed = false
         applyTheme()
         render()
     }
@@ -187,9 +190,20 @@ class ScarletEditorView(
         render()
     }
 
+    private fun requestClose() {
+        if (dirty && !discardArmed) {
+            discardArmed = true
+            statusView.text = "[warn] unsaved changes — tap EXIT/ESC again to discard"
+            return
+        }
+        discardArmed = false
+        onClose()
+    }
+
     private fun save() {
         val ok = customSaveFn?.invoke(fileName, buffer.toString()) ?: notes.save(fileName, buffer.toString())
         dirty = !ok
+        discardArmed = false
         statusView.text = if (ok) "[ok] saved $fileName (${buffer.length}B)" else "[err] save failed"
         if (ok) onSaved(fileName)
         renderTitle()
@@ -257,6 +271,19 @@ class ScarletEditorView(
         editorView.text = sb
         val totalLines = text.count { it == '\n' } + 1
         statusView.text = "lines: $totalLines  bytes: ${text.length}  |  Ctrl+S save  •  Ctrl+Z undo"
+        // Auto-scroll editor viewport to keep cursor line visible
+        val cursorLine = text.substring(0, cursorIdx.coerceIn(0, text.length)).count { it == '\n' }
+        editorView.post {
+            val layout = editorView.layout ?: return@post
+            if (cursorLine in 0 until layout.lineCount) {
+                val top = layout.getLineTop(cursorLine)
+                val bot = layout.getLineBottom(cursorLine)
+                val sy = scrollView.scrollY
+                val vh = scrollView.height
+                if (top < sy) scrollView.smoothScrollTo(0, top)
+                else if (bot > sy + vh - dp(16f)) scrollView.smoothScrollTo(0, bot - vh + dp(24f))
+            }
+        }
     }
 
     private fun dp(v: Float): Int = ScarletPalette.dp(context, v)

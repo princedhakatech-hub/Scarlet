@@ -141,9 +141,9 @@ class ScarletConfigView(
         addActionRow("default home launcher", "[OPEN]") { actions.openHomeSettings() }
         addActionRow("scarlet hacker keyboard", "[ENABLE]") { actions.openImeSettings() }
         addActionRow("battery optimization", "[CHECK]") { actions.openBatterySettings() }
-        addActionRow("export config json", "[PRINT]") {
-            onExportJson(prefs.exportConfigJson())
+        addActionRow("export backup (SAF)", "[SAVE]") {
             onClose()
+            onExportJson("SAF_EXPORT")
         }
     }
 

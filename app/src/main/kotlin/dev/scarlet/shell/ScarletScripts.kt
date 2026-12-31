@@ -12,7 +12,12 @@ import java.io.File
  *   repeat N { cmd1; cmd2 }  (or single command: repeat 3 echo hi)
  *   if $key == value cmd
  *   any Scarlet command
- * Strictly bounded by MAX_STEPS = 64 and MAX_DEPTH = 4 to guarantee zero infinite loops.
+ *
+ * v0.0.7 fixes:
+ * - Tracks global script recursion depth (`activeScriptDepth <= MAX_SCRIPT_DEPTH`) so
+ *   self-calling scripts CANNOT stack-overflow!
+ * - Regex variable interpolation (`\$([A-Za-z_][A-Za-z0-9_]*)`) fixes `$ab` prefix collision
+ *   when both `set a=1` and `set ab=2` exist!
  */
 class ScarletScripts(context: Context) {
     private val scriptsDir = File(context.filesDir, "scripts").apply { if (!exists()) mkdirs() }
@@ -20,8 +25,12 @@ class ScarletScripts(context: Context) {
     companion object {
         private const val MAX_STEPS = 64
         private const val MAX_DEPTH = 4
+        private const val MAX_SCRIPT_DEPTH = 4
         private const val MAX_REPEAT = 10
+        private val VAR_REGEX = Regex("\\$([A-Za-z_][A-Za-z0-9_]*)")
     }
+
+    private var activeScriptDepth = 0
 
     fun sanitizeName(raw: String): String {
         val cleaned = raw.trim()
@@ -95,20 +104,22 @@ class ScarletScripts(context: Context) {
     fun run(
         name: String,
         onEcho: (String) -> Unit,
-        onCommand: (String) -> Unit
+        onCommand: (String, Int) -> Unit,
+        callerDepth: Int = 0
     ): String {
+        if (activeScriptDepth >= MAX_SCRIPT_DEPTH || callerDepth >= 8) {
+            return "[err] max script recursion depth ($MAX_SCRIPT_DEPTH) reached"
+        }
         val f = resolveFile(name)
         if (!f.exists()) return "[err] script not found: ${sanitizeName(name)}"
         val vars = mutableMapOf<String, String>()
         var steps = 0
 
-        fun interpolate(text: String): String {
-            var out = text
-            for ((k, v) in vars) {
-                out = out.replace("$$k", v)
+        fun interpolate(text: String): String =
+            VAR_REGEX.replace(text) { m ->
+                val key = m.groupValues[1]
+                vars[key] ?: m.value
             }
-            return out
-        }
 
         fun execLine(rawLine: String, depth: Int) {
             if (depth > MAX_DEPTH || steps >= MAX_STEPS) return
@@ -152,16 +163,21 @@ class ScarletScripts(context: Context) {
                         if (left == right) execLine(cmd, depth + 1)
                     }
                 }
-                else -> onCommand(interpolate(line))
+                else -> onCommand(interpolate(line), callerDepth + 1)
             }
         }
 
-        for (line in f.readText(Charsets.UTF_8).lineSequence()) {
-            if (steps >= MAX_STEPS) {
-                onEcho("[warn] script hit $MAX_STEPS-step safety cap")
-                break
+        activeScriptDepth++
+        try {
+            for (line in f.readText(Charsets.UTF_8).lineSequence()) {
+                if (steps >= MAX_STEPS) {
+                    onEcho("[warn] script hit $MAX_STEPS-step safety cap")
+                    break
+                }
+                execLine(line, 0)
             }
-            execLine(line, 0)
+        } finally {
+            activeScriptDepth = (activeScriptDepth - 1).coerceAtLeast(0)
         }
         return "[ok] ran ${f.name} ($steps steps)"
     }

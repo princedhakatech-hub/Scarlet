@@ -98,11 +98,21 @@ class ScarletOnboardingView(
                 )
             }
         }
-        addStep(4, "Lock string: ${prefs.challengeLength} chars / relock: ${prefs.relockPolicy}", "CYCLE") {
+        addStep(4, "Lock string length: ${prefs.challengeLength} chars", "CYCLE") {
             val lengths = listOf(16, 24, 32, 48, 64)
-            val next = lengths[(lengths.indexOf(prefs.challengeLength) + 1) % lengths.size]
+            val idx = lengths.indexOfFirst { it >= prefs.challengeLength }
+            val next = if (idx < 0 || lengths[idx] == prefs.challengeLength) {
+                lengths[(idx + 1) % lengths.size]
+            } else {
+                lengths[idx]
+            }
             prefs.challengeLength = next
             prefs.regenerateChallenge()
+            refresh()
+        }
+        addStep(5, "Auto-relock policy: ${prefs.relockPolicy.uppercase()}", "CYCLE") {
+            val policies = listOf("screen", "5m", "15m", "30m", "off")
+            prefs.relockPolicy = policies[(policies.indexOf(prefs.relockPolicy) + 1) % policies.size]
             refresh()
         }
 

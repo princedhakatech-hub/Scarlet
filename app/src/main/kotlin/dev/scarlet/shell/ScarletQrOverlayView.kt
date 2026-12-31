@@ -115,6 +115,7 @@ class ScarletQrOverlayView(
         standardContrast = true
         setBackgroundColor(ScarletPalette.BLACK)
         titleView.setTextColor(ScarletPalette.SCARLET_BRIGHT)
+        captionView.setTextColor(ScarletPalette.TEXT_DIM)
         captionView.text = "${text.take(96)}\n\n[tap QR to toggle white / crimson OLED mode]"
         qrCanvas.invalidate()
         return true

@@ -115,18 +115,18 @@ object ScarletBackup {
         var restoredNotes = 0
         root.optJSONObject("notes")?.let { obj ->
             val keys = obj.keys()
-            while (keys.hasNext()) {
+            while (keys.hasNext() && restoredNotes < 100) {
                 val k = keys.next()
-                if (notes.save(k, obj.optString(k, ""))) restoredNotes++
+                if (k.isNotBlank() && notes.save(k, obj.optString(k, ""))) restoredNotes++
             }
         }
 
         var restoredScripts = 0
         root.optJSONObject("scripts")?.let { obj ->
             val keys = obj.keys()
-            while (keys.hasNext()) {
+            while (keys.hasNext() && restoredScripts < 100) {
                 val k = keys.next()
-                if (scripts.save(k, obj.optString(k, ""))) restoredScripts++
+                if (k.isNotBlank() && scripts.save(k, obj.optString(k, ""))) restoredScripts++
             }
         }
 

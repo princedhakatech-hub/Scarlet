@@ -2,11 +2,12 @@ package dev.scarlet.shell
 
 import android.content.Context
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
  * Feature #16: Zero-dependency Shizuku / `rish` bridge (`sh <cmd>`).
- * Strictly opt-in: never crashes if Shizuku isn't installed — prints concise setup instructions.
+ * Strictly opt-in: never crashes if Shizuku isn't installed or Android 14/15 W^X blocks exec.
  */
 object ScarletShizuku {
     private const val SHIZUKU_PKG = "moe.shizuku.privileged.api"
@@ -26,15 +27,15 @@ object ScarletShizuku {
         if (!isInstalled(context)) {
             return "[warn] Shizuku not installed (moe.shizuku.privileged.api)\n" +
                 "  1. Install Shizuku & start via Wireless Debugging\n" +
-                "  2. Export `rish` into Scarlet files dir or run commands via Termux\n" +
-                "  (shortcut toggles like `wifi`/`bt`/`data` still work via `settings` panels)"
+                "  2. Run `rish` via Termux or Shizuku's built-in launcher\n" +
+                "  (shortcut panels like `wifi`/`bt`/`data` still work directly)"
         }
 
         val rishPath = listOf(
             File(context.filesDir, "rish"),
             File("/data/local/tmp/rish")
         ).firstOrNull { it.exists() && it.canExecute() }
-            ?: return "[warn] Shizuku installed, but `rish` launcher not found in filesDir/rish\n" +
+            ?: return "[warn] Shizuku installed, but `rish` not found in filesDir/rish\n" +
                 "  export `rish` + `rish_shizuku.dex` from Shizuku app settings once"
 
         return try {
@@ -49,6 +50,14 @@ object ScarletShizuku {
             }
             val out = proc.inputStream.bufferedReader().use { it.readText() }.trim()
             if (out.isEmpty()) "[ok] exit=${proc.exitValue()}" else out.take(1000)
+        } catch (io: IOException) {
+            val msg = io.message.orEmpty()
+            if (msg.contains("Permission denied", true) || msg.contains("EACCES", true)) {
+                "[warn] Android 14/15 SELinux W^X blocked direct `rish` exec under targetSdk 35\n" +
+                    "  run `rish -c \"$trimmed\"` inside Termux or via ADB instead"
+            } else {
+                "[err] sh io error: $msg"
+            }
         } catch (t: Throwable) {
             "[err] sh failed: ${t.message ?: t.javaClass.simpleName}"
         }
