@@ -1,0 +1,94 @@
+name: Build Scarlet APK
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    name: Build Blood Core + JNI + Debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018"
+
+      - name: Install Blood compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://blood-lang.org/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" --version
+
+      - name: Check & build Blood core (android-arm64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          mkdir -p core/build app/src/main/jniLibs/arm64-v8a
+          cd core
+          blood check
+          blood build --emit cdylib \
+            --emit-header build/scarlet_android.h \
+            --target android-arm64 \
+            -o build/libscarlet_core.so
+          cd ..
+          cp core/build/libscarlet_core.so app/src/main/jniLibs/arm64-v8a/libscarlet_core.so
+
+      - name: Build JNI bridge (libscarlet_jni.so)
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK_BIN="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK_BIN/aarch64-linux-android28-clang" \
+            -shared -fPIC -O2 -Wall -Wextra \
+            -Icore/build \
+            -Lapp/src/main/jniLibs/arm64-v8a -lscarlet_core \
+            -Wl,-rpath,'$ORIGIN' \
+            -Wl,-soname,libscarlet_jni.so \
+            -o app/src/main/jniLibs/arm64-v8a/libscarlet_jni.so \
+            jni/scarlet_jni.c
+          ls -lh app/src/main/jniLibs/arm64-v8a/
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Assemble debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle assembleDebug --no-daemon
+          ls -lh app/build/outputs/apk/debug/
+
+      - name: Upload Scarlet APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: scarlet-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+          if-no-files-found: error

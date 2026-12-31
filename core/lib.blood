@@ -1,0 +1,122 @@
+namespace scarlet_core
+
+// Action codes returned to the Android Kotlin shell:
+//  0 = show text only (help / sysinfo / ok message / error)
+//  1 = launch camera
+//  2 = launch dialer / phone
+//  3 = torch on
+//  4 = torch off
+//  5 = engage Scarlet lock screen
+//  6 = clear terminal
+//  7 = open app (payload bytes in `out`)
+//  8 = unknown command
+//  9 = check/download/install in-app update
+
+fn starts_with(buf: [u8], prefix: [u8]) -> bool {
+    if buf.len() < prefix.len() { return false }
+    let i: u64 = 0u64
+    while i < prefix.len() {
+        if buf[i] != prefix[i] { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+fn eq_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if a[i] != b[i] { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+fn trim_bounds(buf: [u8]) -> (u64, u64) {
+    let s: u64 = 0u64
+    let e: u64 = buf.len()
+    while s < e && (buf[s] == 32u8 || buf[s] == 9u8 || buf[s] == 10u8 || buf[s] == 13u8) {
+        s = s + 1u64
+    }
+    while e > s && (buf[e - 1u64] == 32u8 || buf[e - 1u64] == 9u8 || buf[e - 1u64] == 10u8 || buf[e - 1u64] == 13u8) {
+        e = e - 1u64
+    }
+    (s, e)
+}
+
+fn pack(action: u64, src: [u8], mut out: [u8]) -> u64 {
+    let n = if src.len() < out.len() { src.len() } else { out.len() }
+    let i: u64 = 0u64
+    while i < n {
+        out[i] = src[i]
+        i = i + 1u64
+    }
+    (action << 32u64) | n
+}
+
+// Routes a typed Scarlet command into:
+//   return value: packed u64 = (action_code << 32) | written_bytes
+@export("scarlet_route")
+pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
+    let (s, e) = trim_bounds(raw)
+    if s >= e { return 0u64 }
+    let cmd = raw[s..e]
+
+    if eq_bytes(cmd, "camera") || eq_bytes(cmd, "cam") {
+        return pack(1u64, "launching camera...", mut out)
+    }
+    if eq_bytes(cmd, "dialer") || eq_bytes(cmd, "phone") {
+        return pack(2u64, "opening dialer...", mut out)
+    }
+    if eq_bytes(cmd, "torch on") || eq_bytes(cmd, "flash on") {
+        return pack(3u64, "[ok] hardware flash = ON", mut out)
+    }
+    if eq_bytes(cmd, "torch off") || eq_bytes(cmd, "flash off") {
+        return pack(4u64, "[ok] hardware flash = OFF", mut out)
+    }
+    if eq_bytes(cmd, "lock") || eq_bytes(cmd, "lk") {
+        return pack(5u64, "engaging scarlet lock...", mut out)
+    }
+    if eq_bytes(cmd, "clear") || eq_bytes(cmd, "cls") {
+        return pack(6u64, "", mut out)
+    }
+    if eq_bytes(cmd, "help") || eq_bytes(cmd, "?") {
+        return pack(0u64, "cmds: camera, dialer, open <app>, torch on|off, settings, update, lock, sysinfo, clear, help", mut out)
+    }
+    if eq_bytes(cmd, "update") || eq_bytes(cmd, "update check") {
+        return pack(9u64, "checking github releases...", mut out)
+    }
+    if eq_bytes(cmd, "sysinfo") || eq_bytes(cmd, "si") {
+        return pack(0u64, "SCARLET shell | core: blood 0.0.28", mut out)
+    }
+    if starts_with(cmd, "open ") {
+        let arg = cmd[5u64..cmd.len()]
+        let (as_, ae) = trim_bounds(arg)
+        if as_ < ae {
+            return pack(7u64, arg[as_..ae], mut out)
+        }
+        return pack(8u64, "usage: open <app>", mut out)
+    }
+    pack(8u64, "unknown command (try: help)", mut out)
+}
+
+// Strict character-by-character lock string check (no trimming, exact case).
+// Returns: 1 = unlocked, 0 = incomplete/mismatch
+@export("scarlet_check_lock")
+pub fn scarlet_check_lock(target: [u8], typed: [u8]) -> u32 {
+    if eq_bytes(target, typed) { 1u32 } else { 0u32 }
+}
+
+// Prefix match progress for live lock progress bar.
+// Returns matched prefix length; stops at first mismatch (sets bit 31 on error).
+@export("scarlet_lock_progress")
+pub fn scarlet_lock_progress(target: [u8], typed: [u8]) -> u32 {
+    let i: u64 = 0u64
+    while i < typed.len() {
+        if i >= target.len() || typed[i] != target[i] {
+            return 0x8000_0000u32 | i.to_u32()
+        }
+        i = i + 1u64
+    }
+    i.to_u32()
+}

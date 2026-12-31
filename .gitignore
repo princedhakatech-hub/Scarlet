@@ -1,0 +1,16 @@
+# Local IDE / SDK / build outputs
+local.properties
+.gradle/
+.idea/
+*.iml
+build/
+app/build/
+core/build/
+app/src/main/jniLibs/arm64-v8a/*.so
+*.apk
+*.aab
+*.keystore
+*.jks
+keystore.properties
+.DS_Store
+Thumbs.db
