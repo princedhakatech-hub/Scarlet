@@ -18,7 +18,7 @@ class ScarletQrOverlayView(
     private val onClose: () -> Unit
 ) : LinearLayout(context) {
 
-    private var matrix: Array<BooleanArray>? = null
+    private var qrMatrix: Array<BooleanArray>? = null
     private var standardContrast = true // Black modules on white quiet zone (most reliable for cameras)
 
     private val titleView: TextView
@@ -64,7 +64,7 @@ class ScarletQrOverlayView(
         qrCanvas = object : View(context) {
             override fun onDraw(canvas: Canvas) {
                 super.onDraw(canvas)
-                val m = matrix ?: return
+                val m = qrMatrix ?: return
                 val n = m.size
                 val quiet = 4
                 val total = n + quiet * 2
@@ -111,7 +111,7 @@ class ScarletQrOverlayView(
 
     fun show(text: String): Boolean {
         val m = ScarletQrEncoder.encode(text) ?: return false
-        matrix = m
+        qrMatrix = m
         standardContrast = true
         setBackgroundColor(ScarletPalette.BLACK)
         titleView.setTextColor(ScarletPalette.SCARLET_BRIGHT)
