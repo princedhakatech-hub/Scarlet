@@ -32,6 +32,16 @@ class ScarletPrefs(context: Context) {
         private const val KEY_KB_MODE = "kb_mode"
         private const val KEY_RELOCK_POLICY = "relock_policy"
         private const val KEY_LAST_UNLOCK_MS = "last_unlock_epoch_ms"
+        private const val KEY_UNLOCK_COUNT = "unlock_count"
+        private const val KEY_THEME_ID = "theme_id"
+        private const val KEY_FONT_SCALE = "font_scale"
+        private const val KEY_PREVIEW_BAR = "preview_bar_enabled"
+        private const val KEY_ZEN_MODE = "zen_mode"
+        private const val KEY_HAPTICS = "haptics_enabled"
+        private const val KEY_VOL_CTRL = "vol_ctrl_enabled"
+        private const val KEY_ONBOARDING_DONE = "onboarding_done"
+        private const val KEY_PINNED_HUD = "pinned_hud_text"
+        private const val KEY_TIMER_END_MS = "timer_end_ms"
 
         private const val KEY_UPDATE_ETAG = "update_etag"
         private const val KEY_UPDATE_JSON = "update_json"
@@ -83,6 +93,65 @@ class ScarletPrefs(context: Context) {
     var lastUnlockEpochMs: Long
         get() = safeLong(KEY_LAST_UNLOCK_MS, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_UNLOCK_MS, value).apply()
+
+    var unlockCount: Int
+        get() = safeInt(KEY_UNLOCK_COUNT, 0)
+        set(value) = prefs.edit().putInt(KEY_UNLOCK_COUNT, value.coerceAtLeast(0)).apply()
+
+    var themeId: String
+        get() = safeString(KEY_THEME_ID, "blood").let {
+            if (it in setOf("blood", "crimson", "ember", "sunlight", "hud")) it else "blood"
+        }
+        set(value) = prefs.edit().putString(KEY_THEME_ID, value).apply()
+
+    var fontScale: String
+        get() = safeString(KEY_FONT_SCALE, "md").let {
+            if (it in setOf("sm", "md", "lg")) it else "md"
+        }
+        set(value) = prefs.edit().putString(KEY_FONT_SCALE, value).apply()
+
+    var previewBarEnabled: Boolean
+        get() = safeBool(KEY_PREVIEW_BAR, true)
+        set(value) = prefs.edit().putBoolean(KEY_PREVIEW_BAR, value).apply()
+
+    var zenMode: Boolean
+        get() = safeBool(KEY_ZEN_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_ZEN_MODE, value).apply()
+
+    var hapticsEnabled: Boolean
+        get() = safeBool(KEY_HAPTICS, true)
+        set(value) = prefs.edit().putBoolean(KEY_HAPTICS, value).apply()
+
+    var volCtrlEnabled: Boolean
+        get() = safeBool(KEY_VOL_CTRL, true)
+        set(value) = prefs.edit().putBoolean(KEY_VOL_CTRL, value).apply()
+
+    var onboardingDone: Boolean
+        get() = safeBool(KEY_ONBOARDING_DONE, false)
+        set(value) = prefs.edit().putBoolean(KEY_ONBOARDING_DONE, value).apply()
+
+    var pinnedHudText: String
+        get() = safeString(KEY_PINNED_HUD, "")
+        set(value) = prefs.edit().putString(KEY_PINNED_HUD, value.take(80)).apply()
+
+    var timerEndEpochMs: Long
+        get() = safeLong(KEY_TIMER_END_MS, 0L)
+        set(value) = prefs.edit().putLong(KEY_TIMER_END_MS, value).apply()
+
+    fun exportConfigJson(): String {
+        val obj = org.json.JSONObject()
+        obj.put("theme", themeId)
+        obj.put("font_scale", fontScale)
+        obj.put("kb_mode", keyboardMode)
+        obj.put("locklen", challengeLength)
+        obj.put("relock", relockPolicy)
+        obj.put("preview_bar", previewBarEnabled)
+        obj.put("zen", zenMode)
+        obj.put("haptics", hapticsEnabled)
+        obj.put("vol_ctrl", volCtrlEnabled)
+        obj.put("unlock_count", unlockCount)
+        return obj.toString(2)
+    }
 
     var updateETag: String
         get() = safeString(KEY_UPDATE_ETAG, "")

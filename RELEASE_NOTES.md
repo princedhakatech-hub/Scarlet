@@ -1,7 +1,8 @@
-# SCARLET v0.0.2
+# SCARLET v0.0.3 — 10 Big UI Upgrades (Round 1)
 
-- Fixed Lock Screen `-`/`SPACE` mismatch trap, added scrollable challenge area, per-character color coding, error shake, smooth progress bar, adaptive `S>` icon, and pure black Android 12+ splash screen
-- Fixed Terminal scroll-snap on cursor blink by splitting scrollback from the active prompt, added mid-line `←`/`→` cursor editing, spacebar trackpad scrubbing, hold-to-repeat `BKSP`/arrows, multi-touch keyboard input, and 2-page symbol layers
-- Upgraded Blood `0.0.28` core to route all commands (`0..21`) case-insensitively with multi-space collapse, inline unit tests, hardened per-thread JNI bridge, and circuit-breaker fallback guard
-- Added live `1..6` app disambiguation, `torch` toggle with `TorchCallback`, `info <app>`, `diag`, `relock screen|5m|15m|30m|off` auto-relock, API 29+ quick panels, and live `TAB` app completion
-- Hardened in-app self-updater (`update check --fresh`, single-line `%` progress bar, strict `APK File SHA-256`, HTTPS host allowlist, rotated cert check, age-aware cache cleanup) and 16 KB ELF page alignment in CI
+- Interactive in-app **Control Center (`config`)** for theme, font scale, lock length, auto-relock, preview bar, zen mode, haptics, Volume-Down `CTRL`, and JSON export
+- **Multi-Session Engine (`tab new|next|close|<1..5>`, `Ctrl+T`)** with micro `[1][2]` strip shown only when ≥2 sessions are open
+- **Multi-Theme Engine (`theme blood|crimson|ember|sunlight|hud`)** including **Concept C Brutalist PowerShell HUD** skin + scalable fonts
+- **Left-Edge Termux-Style Slide-Out Drawer** (`drawer` or edge swipe) with sessions, quick telemetry, saved notes, and actions
+- **Live Inline Preview Bar** (`= 240*1.18 -> 283.2` instant offline calculator + fuzzy app/command match) & **Full-Screen Monospace Editor (`note` / `code`)** with line numbers & undo
+- **Pinned Micro-HUD & Timer (`hud <text|clear>`, `timer <min>`)**, **Volume-Down `CTRL` modifier**, **4-step CLI Onboarding Wizard (`setup`)**, and **Visual ASCII Diagnostics Dashboard (`stats` / `diag`)**

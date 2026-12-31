@@ -286,6 +286,19 @@ class LockScreenView(
         statusRight.text = "[$timeText | BAT $batteryPct% | NO PASTE]"
     }
 
+    fun applyTheme() {
+        setBackgroundColor(ScarletPalette.BLACK)
+        centerScroll.setBackgroundColor(ScarletPalette.BLACK)
+        statusLeft.setTextColor(ScarletPalette.SCARLET_BRIGHT)
+        statusRight.setTextColor(ScarletPalette.TEXT_DIM)
+        imeView.refreshTheme()
+        renderChallenge()
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        imeView.hapticsEnabled = enabled
+    }
+
     fun toggleCursorBlink() {
         cursorOn = !cursorOn
         // Uses cached error state — zero JNI calls on cursor blink!

@@ -27,6 +27,15 @@ namespace scarlet_core
 //  19 = ACTION_APP_INFO        (payload: exact-cased app query)
 //  20 = ACTION_DIAG            (run native self-test & diagnostics)
 //  21 = ACTION_TORCH_TOGGLE    (toggle rear flash hardware)
+//  22 = ACTION_CONFIG          (open interactive Scarlet Control Center)
+//  23 = ACTION_TAB             (payload: "new"|"next"|"close"|"list"|"1".."5")
+//  24 = ACTION_THEME           (payload: "blood"|"crimson"|"ember"|"sunlight"|"hud"|"list")
+//  25 = ACTION_NOTE            (payload: "list" or filename to open in buffer/editor)
+//  26 = ACTION_CALC            (payload: arithmetic expression after `=`)
+//  27 = ACTION_HUD             (payload: "clear"|"timer:<n>"|<text>)
+//  28 = ACTION_SETUP           (open interactive CLI onboarding wizard)
+//  29 = ACTION_STATS           (open visual diagnostics & stats dashboard)
+//  30 = ACTION_DRAWER          (toggle left-edge Termux-style drawer)
 
 const MAX_INPUT_BYTES: u64 = 256u64
 const MAX_PROGRESS_IDX: u64 = 0x7FFF_FFFFu64
@@ -117,7 +126,7 @@ fn pack(action: u64, src: [u8], mut out: [u8]) -> u64 {
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.2", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.3", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
@@ -143,6 +152,16 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         }
     }
 
+    // Inline calculator shortcut (`= 240*1.18` or `=2+2`)
+    if cmd[0u64] == 61u8 {
+        let expr = cmd[1u64..cmd.len()]
+        let (es, ee) = trim_bounds(expr)
+        if es < ee {
+            return pack(26u64, expr[es..ee], mut out)
+        }
+        return pack(8u64, "usage: = <expression>", mut out)
+    }
+
     // Single-token commands (ASCII case-insensitive)
     if rest1.len() == 0u64 {
         if eq_bytes_ci(tok1, "camera") || eq_bytes_ci(tok1, "cam") {
@@ -158,7 +177,34 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
             return pack(6u64, "", mut out)
         }
         if eq_bytes_ci(tok1, "help") || eq_bytes_ci(tok1, "?") {
-            return pack(0u64, "cmds: camera, dialer, open <app>, info <app>, apps [filter], torch [on|off], settings [home], wifi|bt|data|dnd|display|sound, kb shell|code, lock, locklen <12..64>, relock, diag, update [check|--fresh], sysinfo, clear, help", mut out)
+            return pack(0u64, "cmds: camera, dialer, open <app>, info <app>, apps, torch [on|off], config, tab [new|next|close], theme [name], note [name], = <expr>, hud <text|clear>, timer <min>, drawer, setup, stats, diag, settings [home], lock, locklen, relock, update, sysinfo, clear", mut out)
+        }
+        if eq_bytes_ci(tok1, "config") || eq_bytes_ci(tok1, "cfg") {
+            return pack(22u64, "", mut out)
+        }
+        if eq_bytes_ci(tok1, "tab") || eq_bytes_ci(tok1, "tabs") {
+            return pack(23u64, "list", mut out)
+        }
+        if eq_bytes_ci(tok1, "theme") {
+            return pack(24u64, "list", mut out)
+        }
+        if eq_bytes_ci(tok1, "notes") {
+            return pack(25u64, "list", mut out)
+        }
+        if eq_bytes_ci(tok1, "note") || eq_bytes_ci(tok1, "code") {
+            return pack(25u64, "scratch.txt", mut out)
+        }
+        if eq_bytes_ci(tok1, "setup") || eq_bytes_ci(tok1, "onboarding") {
+            return pack(28u64, "", mut out)
+        }
+        if eq_bytes_ci(tok1, "stats") {
+            return pack(29u64, "", mut out)
+        }
+        if eq_bytes_ci(tok1, "drawer") {
+            return pack(30u64, "", mut out)
+        }
+        if eq_bytes_ci(tok1, "hud") {
+            return pack(27u64, "status", mut out)
         }
         if eq_bytes_ci(tok1, "diag") {
             return pack(20u64, "", mut out)
@@ -227,6 +273,48 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
     }
     if eq_bytes_ci(tok1, "info") {
         return pack(19u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "tab") {
+        if rest2.len() == 0u64 {
+            if eq_bytes_ci(tok2, "new") { return pack(23u64, "new", mut out) }
+            if eq_bytes_ci(tok2, "next") { return pack(23u64, "next", mut out) }
+            if eq_bytes_ci(tok2, "close") { return pack(23u64, "close", mut out) }
+            if eq_bytes_ci(tok2, "list") { return pack(23u64, "list", mut out) }
+            let tn = parse_digits_u64(tok2)
+            if tn >= 1u64 && tn <= 5u64 {
+                return pack(23u64, tok2, mut out)
+            }
+        }
+        return pack(8u64, "usage: tab new|next|close|list|<1..5>", mut out)
+    }
+    if eq_bytes_ci(tok1, "theme") {
+        if rest2.len() == 0u64 {
+            if eq_bytes_ci(tok2, "blood") { return pack(24u64, "blood", mut out) }
+            if eq_bytes_ci(tok2, "crimson") { return pack(24u64, "crimson", mut out) }
+            if eq_bytes_ci(tok2, "ember") { return pack(24u64, "ember", mut out) }
+            if eq_bytes_ci(tok2, "sunlight") { return pack(24u64, "sunlight", mut out) }
+            if eq_bytes_ci(tok2, "hud") { return pack(24u64, "hud", mut out) }
+            if eq_bytes_ci(tok2, "list") { return pack(24u64, "list", mut out) }
+        }
+        return pack(8u64, "usage: theme blood|crimson|ember|sunlight|hud", mut out)
+    }
+    if eq_bytes_ci(tok1, "note") || eq_bytes_ci(tok1, "code") {
+        return pack(25u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "hud") {
+        if rest2.len() == 0u64 && eq_bytes_ci(tok2, "clear") {
+            return pack(27u64, "clear", mut out)
+        }
+        return pack(27u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "timer") {
+        if rest2.len() == 0u64 {
+            let mins = parse_digits_u64(tok2)
+            if mins >= 1u64 && mins <= 180u64 {
+                return pack(27u64, tok2, mut out)
+            }
+        }
+        return pack(8u64, "usage: timer <1..180>", mut out)
     }
     if eq_bytes_ci(tok1, "apps") {
         return pack(10u64, rest1, mut out)
@@ -368,6 +456,15 @@ test "open preserves payload casing and locklen validates bounds" {
     assert (scarlet_route("diag", mut out) >> 32u64) == 20u64
     assert (scarlet_route("torch", mut out) >> 32u64) == 21u64
     assert (scarlet_route("info Camera", mut out) >> 32u64) == 19u64
+    assert (scarlet_route("config", mut out) >> 32u64) == 22u64
+    assert (scarlet_route("tab new", mut out) >> 32u64) == 23u64
+    assert (scarlet_route("theme hud", mut out) >> 32u64) == 24u64
+    assert (scarlet_route("note main.blood", mut out) >> 32u64) == 25u64
+    assert (scarlet_route("= 2+2", mut out) >> 32u64) == 26u64
+    assert (scarlet_route("hud ship v0.0.3", mut out) >> 32u64) == 27u64
+    assert (scarlet_route("setup", mut out) >> 32u64) == 28u64
+    assert (scarlet_route("stats", mut out) >> 32u64) == 29u64
+    assert (scarlet_route("drawer", mut out) >> 32u64) == 30u64
 }
 
 test "lock checker is case sensitive and rejects empty target" {

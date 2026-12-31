@@ -5,25 +5,23 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * Concept B — Pure Cyber-Terminal Deck (Unlocked Home Screen).
- * Zero app icons, zero pill chips, pure typed commands (`camera`, `dialer`, `open <app>`, etc.)
+ * Concept B (and optional Concept C `hud` skin!) — Pure Cyber-Terminal Deck.
+ * Zero app icons, zero pill chips.
  *
- * Plan 1 upgrades:
- * - Separated `scrollbackView` from active `promptView`!
- *   Cursor blink (530ms) & telemetry refresh (15s) NEVER rebuild scrollback or snap scroll position!
- * - Real mid-line `cursorIndex` editing with `←` / `→` arrows & spacebar trackpad scrubbing
- * - In-line `replaceLastOutputLine()` for live updater download progress bars
- * - Severity color coding (`[ok]`, `[err]`, `[warn]`, timestamps, commands)
- * - Dynamic `telemetryLeft` (`SCARLET / shell` vs `SCARLET / code` + `[FB]` fallback tag)
- * - Hairline divider above context-aware `hintLine`
- * - Inline TAB completion preview when multiple commands share a prefix
- * - Selectable scrollback text for copying hashes/IPs/output (unlocked only!)
+ * v0.0.3 Big UI Upgrades integrated cleanly:
+ * - #2 Multi-session `[1][2]` micro-tab strip (VISIBLE ONLY when >= 2 sessions open!)
+ * - #3 Live theme switching (`blood`/`crimson`/`ember`/`sunlight`/`hud`) + font scale
+ * - #4 Left-edge swipe trigger for Termux-style drawer
+ * - #5 Opt-in live inline preview bar (`= 240*1.18 -> 283.2` / fuzzy app / command match)
+ * - #7 Pinned single-line micro-HUD (custom note or live countdown timer)
+ * - #8 Hardware `CTRL+T` new session / `CTRL+W` close session hooks
  */
 class TerminalView(
     context: Context,
@@ -32,10 +30,18 @@ class TerminalView(
     private val onHistoryUp: () -> String?,
     private val onHistoryDown: () -> String?,
     private val onAppCompletions: (String) -> List<String> = { emptyList() },
-    private val onResetInteraction: () -> Unit = {}
+    private val onResetInteraction: () -> Unit = {},
+    private val onOpenDrawer: () -> Unit = {},
+    private val onSessionShortcut: (String) -> Unit = {} // "new", "next", "close"
 ) : LinearLayout(context) {
 
-    private data class LogLine(val time: String, val isCmd: Boolean, val text: String)
+    data class LogLine(val time: String, val isCmd: Boolean, val text: String)
+
+    data class SessionState(
+        val lines: MutableList<LogLine> = mutableListOf(),
+        var input: String = "",
+        var cursorIndex: Int = 0
+    )
 
     private val lines = mutableListOf<LogLine>()
     private val currentInput = StringBuilder()
@@ -44,12 +50,19 @@ class TerminalView(
     private var isFallbackMode = false
     private var customHint: String? = null
     private var zenMode = false
+    private var previewEnabled = true
 
+    private val topBar: LinearLayout
+    private val topDivider: View
+    private val tabStrip: TextView
+    private val hudBanner: TextView
     private val telemetryLeft: TextView
     private val telemetryRight: TextView
     private val scrollView: ScrollView
     private val scrollbackView: TextView
     private val promptView: TextView
+    private val previewLine: TextView
+    private val hintDivider: View
     private val hintLine: TextView
     val imeView: ScarletImeView
 
@@ -57,11 +70,17 @@ class TerminalView(
     private var currentTime = "00:00"
     private var lastTap = 0L
     private var tapCount = 0
+    private var edgeStartX = -1f
+    private var edgeTriggered = false
 
     private val tabBuiltins = listOf(
         "camera", "cam", "dialer", "phone", "open ", "info ", "apps", "ls apps",
         "torch", "torch on", "torch off", "flash on", "flash off",
-        "sysinfo", "si", "lock", "locklen ", "relock ", "diag",
+        "config", "tab new", "tab next", "tab close", "tab list",
+        "theme blood", "theme crimson", "theme ember", "theme sunlight", "theme hud",
+        "note", "notes", "code ", "hud ", "hud clear", "timer ",
+        "drawer", "setup", "stats", "diag",
+        "sysinfo", "si", "lock", "locklen ", "relock ",
         "clear", "cls", "help", "wifi", "bt", "bluetooth", "data",
         "dnd", "display", "sound", "kb code", "kb shell", "ime setup",
         "settings", "settings home", "exit-launcher",
@@ -72,8 +91,8 @@ class TerminalView(
         orientation = VERTICAL
         setBackgroundColor(ScarletPalette.BLACK)
 
-        // Single-line minimal telemetry bar (Concept B)
-        val topBar = LinearLayout(context).apply {
+        // Single-line minimal telemetry bar
+        topBar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
             contentDescription = "Scarlet terminal status bar. Triple-tap to switch default launcher."
@@ -96,8 +115,28 @@ class TerminalView(
         topBar.addView(telemetryRight, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         addView(topBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // Hairline crimson rule
-        addView(ScarletPalette.dividerLine(context), LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
+        topDivider = ScarletPalette.dividerLine(context)
+        addView(topDivider, LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
+
+        // Micro `[1][2]` session tab strip — GONE unless >= 2 sessions are open!
+        tabStrip = TextView(context).apply {
+            typeface = ScarletPalette.MONO_BOLD
+            textSize = 10.5f
+            setPadding(dp(16f), dp(4f), dp(16f), dp(4f))
+            visibility = View.GONE
+            setOnClickListener { onSessionShortcut("next") }
+        }
+        addView(tabStrip, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        // Pinned single-line micro-HUD (custom goal / live timer) — GONE when empty!
+        hudBanner = TextView(context).apply {
+            typeface = ScarletPalette.MONO_BOLD
+            textSize = 10.5f
+            setPadding(dp(16f), dp(4f), dp(16f), dp(4f))
+            setTextColor(ScarletPalette.SCARLET_BRIGHT)
+            visibility = View.GONE
+        }
+        addView(hudBanner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         // Scrollable console history ONLY (selectable for copying hashes/IPs/output!)
         scrollView = ScrollView(context).apply {
@@ -117,22 +156,31 @@ class TerminalView(
         scrollView.addView(scrollbackView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // Pinned active prompt line directly above hint rule — ALWAYS visible & zero scroll snap!
+        // Pinned active prompt line directly above preview/hint row
         promptView = TextView(context).apply {
             typeface = ScarletPalette.MONO
             textSize = 14f
             setLineSpacing(dp(3f).toFloat(), 1f)
-            setPadding(dp(16f), dp(6f), dp(16f), dp(8f))
+            setPadding(dp(16f), dp(6f), dp(16f), dp(6f))
             setBackgroundColor(ScarletPalette.BLACK)
             setTextColor(ScarletPalette.TEXT_MAIN)
             setTextIsSelectable(false)
         }
         addView(promptView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // Subtle hairline separator above hint row
-        addView(ScarletPalette.dividerLine(context), LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
+        // Live inline calc / fuzzy app / command preview strip (GONE when input empty or disabled)
+        previewLine = TextView(context).apply {
+            typeface = ScarletPalette.MONO
+            textSize = 11f
+            setTextColor(ScarletPalette.TEXT_DIM)
+            setPadding(dp(16f), dp(2f), dp(16f), dp(4f))
+            visibility = View.GONE
+        }
+        addView(previewLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // Context-aware hint line directly above keyboard
+        hintDivider = ScarletPalette.dividerLine(context)
+        addView(hintDivider, LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
+
         hintLine = TextView(context).apply {
             text = "hist: ↑↓   tab: complete   cmds: help"
             typeface = ScarletPalette.MONO
@@ -148,6 +196,7 @@ class TerminalView(
                 currentInput.insert(cursorIndex, text)
                 cursorIndex += text.length
                 renderPrompt()
+                updatePreview()
             }
 
             override fun onBackspace() {
@@ -155,6 +204,7 @@ class TerminalView(
                     currentInput.deleteCharAt(cursorIndex - 1)
                     cursorIndex--
                     renderPrompt()
+                    updatePreview()
                 }
             }
 
@@ -162,47 +212,36 @@ class TerminalView(
                 val cmd = currentInput.toString()
                 currentInput.clear()
                 cursorIndex = 0
+                updatePreview()
                 onSubmitCommand(cmd)
                 renderPrompt()
             }
 
             override fun onSpecial(code: String) {
                 when (code) {
-                    "LEFT" -> {
-                        if (cursorIndex > 0) {
-                            cursorIndex--
-                            renderPrompt()
-                        }
-                    }
-                    "RIGHT" -> {
-                        if (cursorIndex < currentInput.length) {
-                            cursorIndex++
-                            renderPrompt()
-                        }
-                    }
+                    "LEFT" -> if (cursorIndex > 0) { cursorIndex--; renderPrompt() }
+                    "RIGHT" -> if (cursorIndex < currentInput.length) { cursorIndex++; renderPrompt() }
                     "UP" -> onHistoryUp()?.let {
-                        currentInput.clear()
-                        currentInput.append(it)
+                        currentInput.clear(); currentInput.append(it)
                         cursorIndex = currentInput.length
-                        renderPrompt()
+                        renderPrompt(); updatePreview()
                     }
                     "DOWN" -> {
                         val next = onHistoryDown()
                         currentInput.clear()
                         if (next != null) currentInput.append(next)
                         cursorIndex = currentInput.length
-                        renderPrompt()
+                        renderPrompt(); updatePreview()
                     }
                     "ESC", "CTRL+c" -> {
-                        currentInput.clear()
-                        cursorIndex = 0
-                        onResetInteraction()
-                        renderPrompt()
+                        currentInput.clear(); cursorIndex = 0
+                        onResetInteraction(); updatePreview(); renderPrompt()
                     }
-                    "CTRL+l" -> {
-                        onResetInteraction()
-                        clearLog()
-                    }
+                    "CTRL+l" -> { onResetInteraction(); clearLog() }
+                    "CTRL+t" -> onSessionShortcut("new")
+                    "CTRL+w" -> onSessionShortcut("close")
+                    "CTRL+n" -> onSessionShortcut("next")
+                    "CTRL+d" -> onOpenDrawer()
                     "TAB" -> handleTabComplete()
                 }
             }
@@ -212,10 +251,170 @@ class TerminalView(
         addView(imeView, LayoutParams(LayoutParams.MATCH_PARENT, ScarletPalette.recommendedKeyboardHeightPx(context)))
     }
 
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        val edgeZone = dp(24f).toFloat()
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (ev.x <= edgeZone && ev.y < height - imeView.height) {
+                    edgeStartX = ev.x
+                    edgeTriggered = false
+                } else {
+                    edgeStartX = -1f
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (edgeStartX >= 0f && !edgeTriggered && (ev.x - edgeStartX) > dp(42f)) {
+                    edgeTriggered = true
+                    onOpenDrawer()
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                edgeStartX = -1f
+                edgeTriggered = false
+            }
+        }
+        return super.onInterceptTouchEvent(ev)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        // Reserve upper-left edge strip so Termux drawer swipe coexists with Android gesture back!
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val stripW = dp(24f)
+            val stripH = (height * 0.45f).toInt().coerceAtLeast(dp(160f))
+            val stripTop = (height * 0.15f).toInt()
+            systemGestureExclusionRects = listOf(android.graphics.Rect(0, stripTop, stripW, stripTop + stripH))
+        }
+    }
+
+    fun exportSession(): SessionState = SessionState(
+        lines = lines.toMutableList(),
+        input = currentInput.toString(),
+        cursorIndex = cursorIndex
+    )
+
+    fun loadSession(state: SessionState) {
+        lines.clear()
+        lines.addAll(state.lines)
+        currentInput.clear()
+        currentInput.append(state.input)
+        cursorIndex = state.cursorIndex.coerceIn(0, currentInput.length)
+        renderScrollback(forceScrollBottom = true)
+        renderPrompt()
+        updatePreview()
+    }
+
+    fun updateTabStrip(count: Int, activeIndex: Int) {
+        if (count < 2) {
+            tabStrip.visibility = View.GONE
+            return
+        }
+        val sb = SpannableStringBuilder("sessions  ")
+        sb.setSpan(ForegroundColorSpan(ScarletPalette.TEXT_DIM), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        for (i in 0 until count) {
+            val start = sb.length
+            val label = if (i == activeIndex) "[${i + 1}]" else " ${i + 1} "
+            sb.append(label).append(" ")
+            sb.setSpan(
+                ForegroundColorSpan(if (i == activeIndex) ScarletPalette.SCARLET_BRIGHT else ScarletPalette.TEXT_DIM),
+                start, start + label.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        tabStrip.text = sb
+        tabStrip.visibility = View.VISIBLE
+    }
+
+    fun updateHudBanner(text: String?) {
+        if (text.isNullOrBlank()) {
+            hudBanner.visibility = View.GONE
+        } else {
+            hudBanner.text = "HUD :: $text"
+            hudBanner.setTextColor(ScarletPalette.SCARLET_BRIGHT)
+            hudBanner.visibility = View.VISIBLE
+        }
+    }
+
+    fun setPreviewEnabled(enabled: Boolean) {
+        previewEnabled = enabled
+        updatePreview()
+    }
+
+    fun applyThemeAndFont(fontScale: String) {
+        val mult = ScarletPalette.fontMultiplier(fontScale)
+        setBackgroundColor(ScarletPalette.BLACK)
+        scrollView.setBackgroundColor(ScarletPalette.BLACK)
+        promptView.setBackgroundColor(ScarletPalette.BLACK)
+        topDivider.setBackgroundColor(ScarletPalette.BORDER_DIM)
+        hintDivider.setBackgroundColor(ScarletPalette.BORDER_DIM)
+        scrollbackView.textSize = 13.5f * mult
+        promptView.textSize = 14f * mult
+        hintLine.setTextColor(ScarletPalette.TEXT_DIM)
+        previewLine.setTextColor(ScarletPalette.TEXT_DIM)
+        telemetryRight.setTextColor(ScarletPalette.TEXT_MUTED)
+
+        // Concept C `hud` skin adds crisp brutalist crimson framing around console & header!
+        if (ScarletPalette.isHudTheme) {
+            topBar.background = ScarletPalette.boxDrawable(
+                fill = ScarletPalette.KEY_BG,
+                stroke = ScarletPalette.CRIMSON,
+                strokePx = dpMin1(1f),
+                radiusPx = ScarletPalette.dpF(context, 2f)
+            )
+            scrollView.background = ScarletPalette.boxDrawable(
+                fill = ScarletPalette.BLACK,
+                stroke = ScarletPalette.BORDER_KEY,
+                strokePx = dpMin1(1f),
+                radiusPx = ScarletPalette.dpF(context, 2f)
+            )
+        } else {
+            topBar.background = null
+            scrollView.setBackgroundColor(ScarletPalette.BLACK)
+        }
+        imeView.refreshTheme()
+        refreshTelemetryLeft()
+        renderScrollback(forceScrollBottom = false)
+        renderPrompt()
+    }
+
+    private fun updatePreview() {
+        if (!previewEnabled) {
+            previewLine.visibility = View.GONE
+            return
+        }
+        val raw = currentInput.toString().trim()
+        if (raw.isEmpty()) {
+            previewLine.visibility = View.GONE
+            return
+        }
+        val lower = raw.lowercase(java.util.Locale.ROOT)
+        val preview = when {
+            raw.startsWith("=") -> {
+                val res = ScarletCalc.evaluate(raw.substring(1))
+                if (res != null) "calc -> $res" else null
+            }
+            lower.startsWith("open ") || lower.startsWith("info ") -> {
+                val arg = raw.substring(5).trim()
+                val matches = onAppCompletions(arg)
+                if (matches.isNotEmpty()) "match -> ${matches.take(4).joinToString(" | ")}" else null
+            }
+            else -> {
+                val matches = tabBuiltins.filter { it.startsWith(lower) && it != lower }
+                if (matches.isNotEmpty()) "hint -> ${matches.take(4).joinToString(" | ")}" else null
+            }
+        }
+        if (preview == null) {
+            previewLine.visibility = View.GONE
+        } else {
+            previewLine.text = preview
+            previewLine.visibility = View.VISIBLE
+        }
+    }
+
     private fun handleTabComplete() {
         val raw = currentInput.toString()
         val lower = raw.lowercase(java.util.Locale.ROOT)
-        // App-name completion after `open ` or `info `
         val verbPrefix = when {
             lower.startsWith("open ") -> "open "
             lower.startsWith("info ") -> "info "
@@ -229,11 +428,9 @@ class TerminalView(
                     currentInput.clear()
                     currentInput.append(verbPrefix).append(appMatches[0])
                     cursorIndex = currentInput.length
-                    renderPrompt()
+                    renderPrompt(); updatePreview()
                 }
-                appMatches.size > 1 -> {
-                    appendOutput("apps: ${appMatches.take(8).joinToString("  |  ")}")
-                }
+                appMatches.size > 1 -> appendOutput("apps: ${appMatches.take(8).joinToString("  |  ")}")
             }
             return
         }
@@ -245,11 +442,9 @@ class TerminalView(
                 currentInput.clear()
                 currentInput.append(matches[0])
                 cursorIndex = currentInput.length
-                renderPrompt()
+                renderPrompt(); updatePreview()
             }
-            matches.size > 1 -> {
-                appendOutput("matches: ${matches.take(8).joinToString("  |  ")}")
-            }
+            matches.size > 1 -> appendOutput("matches: ${matches.take(8).joinToString("  |  ")}")
         }
     }
 
@@ -259,15 +454,15 @@ class TerminalView(
     }
 
     private fun refreshTelemetryLeft() {
-        val base = if (isCodeMode) "SCARLET / code" else "SCARLET / shell"
-        telemetryLeft.text = if (isFallbackMode) "$base [FB]" else base
+        val modeTag = if (isCodeMode) "code" else "shell"
+        val prefix = if (ScarletPalette.isHudTheme) "PS scarlet" else "SCARLET / $modeTag"
+        telemetryLeft.text = if (isFallbackMode) "$prefix [FB]" else prefix
         telemetryLeft.setTextColor(if (isFallbackMode) ScarletPalette.TEXT_WARN else ScarletPalette.TEXT_MUTED)
     }
 
     fun updateTelemetry(timeText: String, batteryPct: Int, net: String, ramFree: String) {
         currentTime = timeText
         telemetryRight.text = "$batteryPct%  $net  $timeText  RAM $ramFree"
-        // Only updates the single-line prompt timestamp — zero scrollback rebuild, zero scroll snap!
         renderPrompt()
     }
 
@@ -290,9 +485,9 @@ class TerminalView(
 
     private fun refreshHintLine() {
         hintLine.text = customHint ?: if (isCodeMode) {
-            "hist: ↑↓   kb: code   switch: kb shell"
+            "hist: ↑↓   kb: code   swipe left-edge: drawer"
         } else {
-            "hist: ↑↓   tab: complete   cmds: help"
+            "hist: ↑↓   tab: complete   config  |  cmds: help"
         }
     }
 
@@ -312,7 +507,6 @@ class TerminalView(
         renderScrollback(forceScrollBottom = shouldScroll)
     }
 
-    /** Updates the last output line in place (for live download progress bars). */
     fun replaceLastOutputLine(text: String) {
         val shouldScroll = isNearBottom()
         if (lines.isNotEmpty() && !lines.last().isCmd) {
@@ -332,7 +526,6 @@ class TerminalView(
 
     fun toggleCursorBlink() {
         cursorOn = !cursorOn
-        // Updates ONLY the 1-line active prompt — zero scroll snap, zero scrollback rebuild!
         renderPrompt()
     }
 
@@ -350,6 +543,7 @@ class TerminalView(
     }
 
     private fun renderScrollback(forceScrollBottom: Boolean) {
+        val promptLabel = if (ScarletPalette.isHudTheme) "PS scarlet:\\> " else "scarlet > "
         val sb = SpannableStringBuilder()
         for (entry in lines) {
             if (entry.isCmd) {
@@ -358,7 +552,7 @@ class TerminalView(
                 sb.setSpan(ForegroundColorSpan(ScarletPalette.TEXT_DIM), tsStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 
                 val pStart = sb.length
-                sb.append("scarlet > ")
+                sb.append(promptLabel)
                 sb.setSpan(ForegroundColorSpan(ScarletPalette.SCARLET_BRIGHT), pStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 
                 val cStart = sb.length
@@ -383,13 +577,14 @@ class TerminalView(
     }
 
     private fun renderPrompt() {
+        val promptLabel = if (ScarletPalette.isHudTheme) "PS scarlet:\\> " else "scarlet > "
         val sb = SpannableStringBuilder()
         val tsStart = sb.length
         sb.append("$currentTime  ")
         sb.setSpan(ForegroundColorSpan(ScarletPalette.TEXT_DIM), tsStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 
         val pStart = sb.length
-        sb.append("scarlet > ")
+        sb.append(promptLabel)
         sb.setSpan(ForegroundColorSpan(ScarletPalette.SCARLET_BRIGHT), pStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 
         val safeIdx = cursorIndex.coerceIn(0, currentInput.length)

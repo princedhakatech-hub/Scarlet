@@ -6,10 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.widget.FrameLayout
@@ -22,9 +24,15 @@ import java.util.Locale
 class MainActivity : Activity() {
     private lateinit var prefs: ScarletPrefs
     private lateinit var actions: SystemActions
+    private lateinit var notes: ScarletNotes
     private lateinit var root: FrameLayout
     private lateinit var lockView: LockScreenView
     private lateinit var terminalView: TerminalView
+    private lateinit var configView: ScarletConfigView
+    private lateinit var editorView: ScarletEditorView
+    private lateinit var onboardingView: ScarletOnboardingView
+    private lateinit var dashboardView: ScarletDashboardView
+    private lateinit var drawerView: ScarletDrawerView
 
     private val handler = Handler(Looper.getMainLooper())
     private val clockFmt = SimpleDateFormat("HH:mm", Locale.US)
@@ -32,10 +40,12 @@ class MainActivity : Activity() {
     private var history = mutableListOf<String>()
     private var historyCursor = -1
     private var pendingMatches: List<InstalledApp> = emptyList()
-    private var pendingMode: String = "open" // "open" | "info"
+    private var pendingMode: String = "open"
+    private val sessions = mutableListOf(TerminalView.SessionState())
+    private var activeSessionIdx = 0
+
     @Volatile private var updateRunning = false
     @Volatile private var destroyedFlag = false
-
     private var backCallback: OnBackInvokedCallback? = null
 
     private val screenOffReceiver = object : BroadcastReceiver() {
@@ -49,7 +59,7 @@ class MainActivity : Activity() {
     private val blinkTask = object : Runnable {
         override fun run() {
             if (prefs.isLocked) lockView.toggleCursorBlink()
-            else terminalView.toggleCursorBlink()
+            else if (terminalView.visibility == View.VISIBLE) terminalView.toggleCursorBlink()
             handler.postDelayed(this, 530L)
         }
     }
@@ -61,10 +71,18 @@ class MainActivity : Activity() {
         }
     }
 
+    private val hudTicker = object : Runnable {
+        override fun run() {
+            refreshHudBanner()
+            if (prefs.timerEndEpochMs > System.currentTimeMillis()) {
+                handler.postDelayed(this, 1_000L)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Pure OLED black system bars
         @Suppress("DEPRECATION")
         window.statusBarColor = Color.BLACK
         @Suppress("DEPRECATION")
@@ -72,12 +90,13 @@ class MainActivity : Activity() {
         window.decorView.setBackgroundColor(Color.BLACK)
 
         prefs = ScarletPrefs(this)
+        ScarletPalette.applyTheme(prefs.themeId)
         actions = SystemActions(this)
+        notes = ScarletNotes(this)
         ScarletUpdater.cleanupUpdateCache(this, prefs)
         history = prefs.loadHistory()
         historyCursor = history.size
 
-        // Register dynamic SCREEN_OFF auto-relock receiver (zero manifest permission needed)
         runCatching {
             val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -87,9 +106,8 @@ class MainActivity : Activity() {
             }
         }
 
-        // Prevent predictive back gesture from dismissing Home launcher on Android 13+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val cb = OnBackInvokedCallback { /* stay on home launcher */ }
+            val cb = OnBackInvokedCallback { handleOverlayBack() }
             backCallback = cb
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
@@ -101,7 +119,6 @@ class MainActivity : Activity() {
             setBackgroundColor(ScarletPalette.BLACK)
         }
 
-        // Respect notch / status / navigation bar insets cleanly across API 28–35+
         root.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val bars = insets.getInsets(
@@ -144,24 +161,75 @@ class MainActivity : Activity() {
             onResetInteraction = {
                 clearPendingMatches()
                 historyCursor = history.size
-            }
+            },
+            onOpenDrawer = { openDrawer() },
+            onSessionShortcut = { action -> handleTabCommand(action) }
         )
-        terminalView.setKeyboardMode(prefs.keyboardMode == "code")
-        terminalView.setFallbackBadge(!ScarletNative.isNativeReady)
 
-        root.addView(terminalView, FrameLayout.LayoutParams(
+        configView = ScarletConfigView(
+            context = this,
+            prefs = prefs,
+            actions = actions,
+            onSettingsChanged = { applyPreferences() },
+            onExportJson = { json -> terminalView.appendOutput("config export:\n$json") },
+            onOpenSetup = { showOnboarding() },
+            onClose = { closeOverlays() }
+        ).apply { visibility = View.GONE }
+
+        editorView = ScarletEditorView(
+            context = this,
+            notes = notes,
+            onSaved = { name -> terminalView.appendOutput("[ok] saved note: $name") },
+            onClose = { closeOverlays() }
+        ).apply { visibility = View.GONE }
+
+        onboardingView = ScarletOnboardingView(
+            context = this,
+            prefs = prefs,
+            actions = actions,
+            onFinish = { closeOverlays() }
+        ).apply { visibility = View.GONE }
+
+        dashboardView = ScarletDashboardView(
+            context = this,
+            prefs = prefs,
+            actions = actions,
+            notes = notes,
+            sessionCountProvider = { sessions.size },
+            onClose = { closeOverlays() }
+        ).apply { visibility = View.GONE }
+
+        drawerView = ScarletDrawerView(
+            context = this,
+            actions = actions,
+            notes = notes,
+            onSelectSession = { idx -> switchToSession(idx) },
+            onNewSession = { handleTabCommand("new") },
+            onOpenNote = { name -> openEditor(name) },
+            onOpenConfig = { openConfig() },
+            onOpenStats = { openDashboard() },
+            onOpenSetup = { showOnboarding() },
+            onLockNow = { engageLock() },
+            onDismiss = { drawerView.visibility = View.GONE }
+        ).apply { visibility = View.GONE }
+
+        val full = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
-        ))
-        root.addView(lockView, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
-        ))
+        )
+        root.addView(terminalView, full)
+        root.addView(configView, full)
+        root.addView(editorView, full)
+        root.addView(onboardingView, full)
+        root.addView(dashboardView, full)
+        root.addView(drawerView, full)
+        root.addView(lockView, full)
 
         setContentView(root)
+        applyPreferences()
 
-        // Boot banner with real compiled Blood core version
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.1"
+        }.getOrNull() ?: "0.0.3"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -171,25 +239,37 @@ class MainActivity : Activity() {
         if (!ScarletNative.isNativeReady) {
             terminalView.appendOutput("[warn] blood core inactive — running safe kotlin fallback")
         }
-
-        // One-time confirmation line after completing an in-app update
         val prevVer = prefs.lastInstalledVersion
         if (prevVer.isNotEmpty() && prevVer != verName) {
             terminalView.appendOutput("[ok] updated v$prevVer -> v$verName")
         }
         prefs.lastInstalledVersion = verName
+        terminalView.appendOutput("type `help` or `config` • swipe left-edge for drawer")
 
-        terminalView.appendOutput("type `help` for commands • triple-tap top bar to switch launcher")
-
-        // Engage intentional friction lock screen on fresh launch
         if (prefs.isLocked) {
             showLockScreen()
         } else {
             lockView.visibility = View.GONE
             terminalView.visibility = View.VISIBLE
+            if (!prefs.onboardingDone) showOnboarding()
         }
 
         refreshTelemetry()
+        refreshHudBanner()
+    }
+
+    private fun applyPreferences() {
+        ScarletPalette.applyTheme(prefs.themeId)
+        terminalView.setKeyboardMode(prefs.keyboardMode == "code")
+        terminalView.setFallbackBadge(!ScarletNative.isNativeReady)
+        terminalView.setPreviewEnabled(prefs.previewBarEnabled)
+        terminalView.setZenMode(prefs.zenMode)
+        terminalView.imeView.hapticsEnabled = prefs.hapticsEnabled
+        terminalView.applyThemeAndFont(prefs.fontScale)
+        lockView.setHapticsEnabled(prefs.hapticsEnabled)
+        lockView.applyTheme()
+        editorView.applyTheme()
+        terminalView.updateTabStrip(sessions.size, activeSessionIdx)
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -197,6 +277,8 @@ class MainActivity : Activity() {
         clearPendingMatches()
         if (prefs.isLocked) {
             showLockScreen()
+        } else {
+            closeOverlays()
         }
         refreshTelemetry()
     }
@@ -206,18 +288,23 @@ class MainActivity : Activity() {
         actions.registerCallbacks()
         actions.refreshApps()
         maybeAutoRelockByTimeout()
+        if (onboardingView.visibility == View.VISIBLE) onboardingView.refresh()
+        if (dashboardView.visibility == View.VISIBLE) dashboardView.refresh()
         if (prefs.isLocked && lockView.visibility != View.VISIBLE) {
             showLockScreen()
         }
         refreshTelemetry()
+        refreshHudBanner()
         handler.post(blinkTask)
         handler.post(telemetryTask)
+        if (prefs.timerEndEpochMs > System.currentTimeMillis()) handler.post(hudTicker)
     }
 
     override fun onPause() {
         actions.unregisterCallbacks()
         handler.removeCallbacks(blinkTask)
         handler.removeCallbacks(telemetryTask)
+        handler.removeCallbacks(hudTicker)
         super.onPause()
     }
 
@@ -226,6 +313,7 @@ class MainActivity : Activity() {
         actions.unregisterCallbacks()
         handler.removeCallbacks(blinkTask)
         handler.removeCallbacks(telemetryTask)
+        handler.removeCallbacks(hudTicker)
         runCatching { unregisterReceiver(screenOffReceiver) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             backCallback?.let { runCatching { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) } }
@@ -233,15 +321,78 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    /** Termux-style hardware Volume Down = one-shot CTRL (yields to media volume when playing audio!). */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (!prefs.isLocked && prefs.volCtrlEnabled && keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am?.isMusicActive != true && terminalView.visibility == View.VISIBLE) {
+                terminalView.imeView.armCtrlOneShot()
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun handleOverlayBack() {
+        if (!prefs.isLocked && hasOpenOverlay()) {
+            closeOverlays()
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        // Home launchers stay on home instead of closing.
+        handleOverlayBack()
+    }
+
+    private fun hasOpenOverlay(): Boolean =
+        drawerView.visibility == View.VISIBLE ||
+            configView.visibility == View.VISIBLE ||
+            editorView.visibility == View.VISIBLE ||
+            onboardingView.visibility == View.VISIBLE ||
+            dashboardView.visibility == View.VISIBLE
+
+    private fun closeOverlays() {
+        drawerView.visibility = View.GONE
+        configView.visibility = View.GONE
+        editorView.visibility = View.GONE
+        onboardingView.visibility = View.GONE
+        dashboardView.visibility = View.GONE
+        if (!prefs.isLocked) terminalView.visibility = View.VISIBLE
+    }
+
+    private fun openConfig() {
+        closeOverlays()
+        configView.rebuild()
+        configView.visibility = View.VISIBLE
+    }
+
+    private fun openEditor(name: String) {
+        closeOverlays()
+        editorView.openFile(name)
+        editorView.visibility = View.VISIBLE
+    }
+
+    private fun showOnboarding() {
+        closeOverlays()
+        onboardingView.refresh()
+        onboardingView.visibility = View.VISIBLE
+    }
+
+    private fun openDashboard() {
+        closeOverlays()
+        dashboardView.refresh()
+        dashboardView.visibility = View.VISIBLE
+    }
+
+    private fun openDrawer() {
+        if (prefs.isLocked) return
+        drawerView.populate(sessions.size, activeSessionIdx)
+        drawerView.visibility = View.VISIBLE
     }
 
     private fun maybeAutoRelockByTimeout() {
         if (prefs.isLocked) return
-        val policy = prefs.relockPolicy
-        val timeoutMs = when (policy) {
+        val timeoutMs = when (prefs.relockPolicy) {
             "5m" -> 5L * 60_000L
             "15m" -> 15L * 60_000L
             "30m" -> 30L * 60_000L
@@ -254,6 +405,7 @@ class MainActivity : Activity() {
     }
 
     private fun showLockScreen() {
+        closeOverlays()
         clearPendingMatches()
         lockView.setChallenge(prefs.getOrCreateChallenge())
         lockView.visibility = View.VISIBLE
@@ -269,10 +421,26 @@ class MainActivity : Activity() {
         terminalView.updateTelemetry(t, bat, net, ram)
     }
 
+    private fun refreshHudBanner() {
+        val timerEnd = prefs.timerEndEpochMs
+        val now = System.currentTimeMillis()
+        val parts = mutableListOf<String>()
+        if (timerEnd > now) {
+            val remSec = (timerEnd - now) / 1000L
+            parts.add(String.format(Locale.US, "TIMER %02d:%02d", remSec / 60L, remSec % 60L))
+        } else if (timerEnd > 0L) {
+            prefs.timerEndEpochMs = 0L
+            terminalView.appendOutput("[ok] timer complete!")
+        }
+        val note = prefs.pinnedHudText
+        if (note.isNotBlank()) parts.add(note)
+        terminalView.updateHudBanner(if (parts.isEmpty()) null else parts.joinToString("  |  "))
+    }
+
     private fun unlockToShell() {
         prefs.isLocked = false
         prefs.lastUnlockEpochMs = System.currentTimeMillis()
-        // Generate a fresh random painful string for the next lock cycle.
+        prefs.unlockCount = prefs.unlockCount + 1
         prefs.regenerateChallenge()
         terminalView.alpha = if (ScarletPalette.animationsEnabled(this)) 0f else 1f
         lockView.visibility = View.GONE
@@ -280,10 +448,12 @@ class MainActivity : Activity() {
         if (ScarletPalette.animationsEnabled(this)) {
             terminalView.animate().alpha(1f).setDuration(120L).start()
         }
-        terminalView.appendOutput("[ok] unlocked")
+        terminalView.appendOutput("[ok] unlocked (#${prefs.unlockCount})")
+        if (!prefs.onboardingDone) showOnboarding()
     }
 
     private fun engageLock() {
+        closeOverlays()
         clearPendingMatches()
         prefs.isLocked = true
         lockView.setChallenge(prefs.getOrCreateChallenge())
@@ -292,6 +462,61 @@ class MainActivity : Activity() {
         lockView.visibility = View.VISIBLE
         if (ScarletPalette.animationsEnabled(this)) {
             lockView.animate().alpha(1f).setDuration(120L).start()
+        }
+    }
+
+    private fun switchToSession(targetIdx: Int) {
+        if (targetIdx !in sessions.indices || targetIdx == activeSessionIdx) return
+        sessions[activeSessionIdx] = terminalView.exportSession()
+        activeSessionIdx = targetIdx
+        terminalView.loadSession(sessions[activeSessionIdx])
+        terminalView.updateTabStrip(sessions.size, activeSessionIdx)
+    }
+
+    private fun handleTabCommand(arg: String) {
+        when (arg) {
+            "new" -> {
+                if (sessions.size >= 5) {
+                    terminalView.appendOutput("[warn] max 5 sessions open")
+                    return
+                }
+                sessions[activeSessionIdx] = terminalView.exportSession()
+                val fresh = TerminalView.SessionState()
+                sessions.add(fresh)
+                activeSessionIdx = sessions.lastIndex
+                terminalView.loadSession(fresh)
+                terminalView.updateTabStrip(sessions.size, activeSessionIdx)
+                terminalView.appendOutput("[ok] session ${activeSessionIdx + 1} opened")
+            }
+            "next" -> {
+                if (sessions.size < 2) {
+                    terminalView.appendOutput("only 1 session open (run `tab new`)")
+                } else {
+                    switchToSession((activeSessionIdx + 1) % sessions.size)
+                }
+            }
+            "close" -> {
+                if (sessions.size <= 1) {
+                    terminalView.appendOutput("[warn] cannot close last session")
+                } else {
+                    sessions.removeAt(activeSessionIdx)
+                    activeSessionIdx = activeSessionIdx.coerceAtMost(sessions.lastIndex)
+                    terminalView.loadSession(sessions[activeSessionIdx])
+                    terminalView.updateTabStrip(sessions.size, activeSessionIdx)
+                    terminalView.appendOutput("[ok] switched to session ${activeSessionIdx + 1}")
+                }
+            }
+            "list" -> {
+                val desc = sessions.indices.joinToString("  ") {
+                    if (it == activeSessionIdx) "[${it + 1}*]" else "[${it + 1}]"
+                }
+                terminalView.appendOutput("sessions: $desc  (tab new|next|close|<1..5>)")
+            }
+            else -> {
+                val idx = (arg.toIntOrNull() ?: 0) - 1
+                if (idx in sessions.indices) switchToSession(idx)
+                else terminalView.appendOutput("[err] no session #${arg} (open: ${sessions.size})")
+            }
         }
     }
 
@@ -312,9 +537,7 @@ class MainActivity : Activity() {
                 pendingMatches = result.matches
                 pendingMode = mode
                 val sb = StringBuilder("multiple matches:\n")
-                result.matches.forEachIndexed { idx, app ->
-                    sb.append("  [${idx + 1}] ${app.label}\n")
-                }
+                result.matches.forEachIndexed { idx, app -> sb.append("  [${idx + 1}] ${app.label}\n") }
                 terminalView.appendOutput(sb.toString().trimEnd())
                 terminalView.setContextHint("pick [1-${result.matches.size}] or ESC to cancel")
             }
@@ -341,13 +564,8 @@ class MainActivity : Activity() {
         }
         historyCursor = history.size
 
-        // Single-source-of-truth routing through Blood 0.0.28 native core (libscarlet_core.so)
         val res = ScarletNative.route(trimmed)
-
-        // Any command other than 1..6 cancels an active disambiguation menu
-        if (res.action != ScarletNative.ACTION_PICK_INDEX) {
-            clearPendingMatches()
-        }
+        if (res.action != ScarletNative.ACTION_PICK_INDEX) clearPendingMatches()
 
         when (res.action) {
             ScarletNative.ACTION_CAMERA -> {
@@ -376,25 +594,15 @@ class MainActivity : Activity() {
                     val chosen = pendingMatches[idx]
                     val mode = pendingMode
                     clearPendingMatches()
-                    val outcome = if (mode == "info") {
-                        actions.openAppInfo(chosen.packageName)
-                    } else {
-                        actions.launchApp(chosen)
-                    }
+                    val outcome = if (mode == "info") actions.openAppInfo(chosen.packageName) else actions.launchApp(chosen)
                     handleOpenResult(outcome, mode)
                 }
             }
             ScarletNative.ACTION_UPDATE -> {
                 val mode = res.message
-                startInAppUpdate(
-                    checkOnly = (mode == "check" || mode == "fresh"),
-                    bypassCache = (mode == "fresh")
-                )
+                startInAppUpdate(checkOnly = (mode == "check" || mode == "fresh"), bypassCache = (mode == "fresh"))
             }
-            ScarletNative.ACTION_APPS -> {
-                val filter = res.message.takeIf { it.isNotEmpty() }
-                terminalView.appendOutput(actions.formatAppsList(filter))
-            }
+            ScarletNative.ACTION_APPS -> terminalView.appendOutput(actions.formatAppsList(res.message.takeIf { it.isNotEmpty() }))
             ScarletNative.ACTION_SETTINGS -> {
                 if (actions.openSettings()) terminalView.appendOutput("opening device settings...")
                 else terminalView.appendOutput("[err] device settings unavailable")
@@ -409,11 +617,8 @@ class MainActivity : Activity() {
                 else terminalView.appendOutput("[err] home picker unavailable")
             }
             ScarletNative.ACTION_IME_SETTINGS -> {
-                if (actions.openImeSettings()) {
-                    terminalView.appendOutput("enable 'Scarlet Hacker Keyboard' in settings")
-                } else {
-                    terminalView.appendOutput("[err] keyboard settings unavailable")
-                }
+                if (actions.openImeSettings()) terminalView.appendOutput("enable 'Scarlet Hacker Keyboard' in settings")
+                else terminalView.appendOutput("[err] keyboard settings unavailable")
             }
             ScarletNative.ACTION_KB_MODE -> {
                 val codeMode = res.message == "code"
@@ -427,9 +632,7 @@ class MainActivity : Activity() {
                     prefs.challengeLength = n
                     prefs.regenerateChallenge()
                     terminalView.appendOutput("[ok] lock challenge length = $n chars")
-                } else {
-                    terminalView.appendOutput("[err] usage: locklen <12..64>")
-                }
+                } else terminalView.appendOutput("[err] usage: locklen <12..64>")
             }
             ScarletNative.ACTION_RELOCK -> {
                 if (res.message == "status") {
@@ -440,24 +643,75 @@ class MainActivity : Activity() {
                 }
             }
             ScarletNative.ACTION_DIAG -> runDiagnostics()
+            ScarletNative.ACTION_CONFIG -> openConfig()
+            ScarletNative.ACTION_TAB -> handleTabCommand(res.message)
+            ScarletNative.ACTION_THEME -> {
+                if (res.message == "list") {
+                    terminalView.appendOutput("themes: blood | crimson | ember | sunlight | hud  (current: ${prefs.themeId})")
+                } else {
+                    prefs.themeId = res.message
+                    applyPreferences()
+                    terminalView.appendOutput("[ok] theme = ${res.message}")
+                }
+            }
+            ScarletNative.ACTION_NOTE -> {
+                if (res.message == "list") {
+                    val list = notes.listNotes()
+                    terminalView.appendOutput(if (list.isEmpty()) "no saved notes (run `note <name>`)" else "notes: ${list.joinToString("  ")}")
+                } else openEditor(res.message)
+            }
+            ScarletNative.ACTION_CALC -> {
+                val value = ScarletCalc.evaluate(res.message)
+                if (value != null) terminalView.appendOutput("= $value")
+                else terminalView.appendOutput("[err] invalid expression: ${res.message}")
+            }
+            ScarletNative.ACTION_HUD -> {
+                val p = res.message
+                val mins = p.toIntOrNull()
+                when {
+                    p == "clear" -> {
+                        prefs.pinnedHudText = ""
+                        prefs.timerEndEpochMs = 0L
+                        handler.removeCallbacks(hudTicker)
+                        refreshHudBanner()
+                        terminalView.appendOutput("[ok] hud cleared")
+                    }
+                    p == "status" -> {
+                        val txt = prefs.pinnedHudText.ifBlank { "(empty)" }
+                        terminalView.appendOutput("hud: $txt  (usage: hud <text>|clear  |  timer <min>)")
+                    }
+                    mins != null && mins in 1..180 -> {
+                        prefs.timerEndEpochMs = System.currentTimeMillis() + mins * 60_000L
+                        handler.removeCallbacks(hudTicker)
+                        handler.post(hudTicker)
+                        terminalView.appendOutput("[ok] timer set: ${mins}m")
+                    }
+                    else -> {
+                        prefs.pinnedHudText = p
+                        refreshHudBanner()
+                        terminalView.appendOutput("[ok] hud pinned")
+                    }
+                }
+            }
+            ScarletNative.ACTION_SETUP -> showOnboarding()
+            ScarletNative.ACTION_STATS -> openDashboard()
+            ScarletNative.ACTION_DRAWER -> openDrawer()
             ScarletNative.ACTION_TEXT -> {
                 if (trimmed.equals("sysinfo", true) || trimmed.equals("si", true)) {
                     terminalView.appendOutput(actions.sysInfoLines(prefs))
                 } else if (trimmed == "?" || trimmed.equals("help", true)) {
                     terminalView.appendOutput(
-                        "core:   camera | dialer | open <app> | info <app> | apps [filter]\n" +
+                        "apps:   camera | dialer | open <app> | info <app> | apps [filter]\n" +
                             "hw:     torch [on|off] | wifi | bt | data | dnd | display | sound\n" +
-                            "shell:  sysinfo | lock | locklen <12..64> | relock <policy> | kb code|shell | clear\n" +
-                            "system: settings [home] | ime setup | diag | update [check [--fresh]]"
+                            "deck:   config | tab new|next|close | theme <name> | note [name] | = <expr>\n" +
+                            "hud:    hud <text|clear> | timer <min> | drawer | setup | stats | diag\n" +
+                            "system: lock | locklen <12..64> | relock | kb | settings [home] | update"
                     )
-                } else {
-                    terminalView.appendOutput(res.message)
-                }
+                } else terminalView.appendOutput(res.message)
             }
             else -> terminalView.appendOutput("[err] ${res.message}")
         }
 
-        // Sync fallback badge if native circuit-breaker tripped during execution
         terminalView.setFallbackBadge(!ScarletNative.isNativeReady)
     }
 
@@ -469,7 +723,8 @@ class MainActivity : Activity() {
         terminalView.appendOutput(ScarletNative.selfTest())
         terminalView.appendOutput(
             "  app    v$ver (code $code)  /  cert  $certPrefix...\n" +
-                "  apps   ${actions.indexedAppCount()}  /  relock  ${prefs.relockPolicy}  /  locklen  ${prefs.challengeLength}\n" +
+                "  apps   ${actions.indexedAppCount()}  /  sessions ${sessions.size}  /  notes ${notes.count()}\n" +
+                "  unlock ${prefs.unlockCount}  /  relock ${prefs.relockPolicy}  /  theme ${prefs.themeId}\n" +
                 "  trap   ${ScarletNative.lastTrapSummary ?: "none"}"
         )
     }
@@ -480,9 +735,7 @@ class MainActivity : Activity() {
             return
         }
         updateRunning = true
-        terminalView.appendOutput(
-            if (bypassCache) "checking github releases (fresh)..." else "checking github releases..."
-        )
+        terminalView.appendOutput(if (bypassCache) "checking github releases (fresh)..." else "checking github releases...")
         val appCtx = applicationContext
         Thread {
             try {
@@ -495,18 +748,13 @@ class MainActivity : Activity() {
                     onLog = { line ->
                         runOnUiThread {
                             if (destroyedFlag) return@runOnUiThread
-                            if (line.startsWith("downloading [")) {
-                                terminalView.replaceLastOutputLine(line)
-                            } else {
-                                terminalView.appendOutput(line)
-                            }
+                            if (line.startsWith("downloading [")) terminalView.replaceLastOutputLine(line)
+                            else terminalView.appendOutput(line)
                         }
                     }
                 )
                 if (outcome is ScarletUpdater.Result.Failed) {
-                    runOnUiThread {
-                        if (!destroyedFlag) terminalView.appendOutput("[err] ${outcome.reason}")
-                    }
+                    runOnUiThread { if (!destroyedFlag) terminalView.appendOutput("[err] ${outcome.reason}") }
                 }
             } finally {
                 updateRunning = false

@@ -34,6 +34,15 @@ object ScarletNative {
     const val ACTION_APP_INFO = 19
     const val ACTION_DIAG = 20
     const val ACTION_TORCH_TOGGLE = 21
+    const val ACTION_CONFIG = 22
+    const val ACTION_TAB = 23
+    const val ACTION_THEME = 24
+    const val ACTION_NOTE = 25
+    const val ACTION_CALC = 26
+    const val ACTION_HUD = 27
+    const val ACTION_SETUP = 28
+    const val ACTION_STATS = 29
+    const val ACTION_DRAWER = 30
 
     private const val TRAP_SENTINEL = -1L
     private const val MAX_CONSECUTIVE_TRAPS = 3
@@ -199,6 +208,12 @@ object ScarletNative {
             return RouteResult(ACTION_PICK_INDEX, t1, false)
         }
 
+        if (trimmed.startsWith("=")) {
+            val expr = trimmed.substring(1).trim()
+            return if (expr.isNotEmpty()) RouteResult(ACTION_CALC, expr, false)
+            else RouteResult(ACTION_UNKNOWN, "usage: = <expression>", false)
+        }
+
         if (parts.size == 1) {
             return when (t1) {
                 "camera", "cam" -> RouteResult(ACTION_CAMERA, "launching camera...", false)
@@ -207,9 +222,18 @@ object ScarletNative {
                 "clear", "cls" -> RouteResult(ACTION_CLEAR, "", false)
                 "help", "?" -> RouteResult(
                     ACTION_TEXT,
-                    "cmds: camera, dialer, open <app>, info <app>, apps [filter], torch [on|off], settings [home], wifi|bt|data|dnd|display|sound, kb shell|code, lock, locklen <12..64>, relock, diag, update [check|--fresh], sysinfo, clear, help",
+                    "cmds: camera, dialer, open <app>, info <app>, apps, torch [on|off], config, tab [new|next|close], theme [name], note [name], = <expr>, hud <text|clear>, timer <min>, drawer, setup, stats, diag, settings [home], lock, locklen, relock, update, sysinfo, clear",
                     false
                 )
+                "config", "cfg" -> RouteResult(ACTION_CONFIG, "", false)
+                "tab", "tabs" -> RouteResult(ACTION_TAB, "list", false)
+                "theme" -> RouteResult(ACTION_THEME, "list", false)
+                "notes" -> RouteResult(ACTION_NOTE, "list", false)
+                "note", "code" -> RouteResult(ACTION_NOTE, "scratch.txt", false)
+                "setup", "onboarding" -> RouteResult(ACTION_SETUP, "", false)
+                "stats" -> RouteResult(ACTION_STATS, "", false)
+                "drawer" -> RouteResult(ACTION_DRAWER, "", false)
+                "hud" -> RouteResult(ACTION_HUD, "status", false)
                 "diag" -> RouteResult(ACTION_DIAG, "", false)
                 "sysinfo", "si" -> RouteResult(ACTION_TEXT, "SCARLET shell | fallback mode", false)
                 "apps" -> RouteResult(ACTION_APPS, "", false)
@@ -235,6 +259,20 @@ object ScarletNative {
         return when (t1) {
             "open" -> RouteResult(ACTION_OPEN_APP, rest1, false)
             "info" -> RouteResult(ACTION_APP_INFO, rest1, false)
+            "tab" -> if (parts.size == 2 && t2 in setOf("new", "next", "close", "list", "1", "2", "3", "4", "5")) {
+                RouteResult(ACTION_TAB, t2, false)
+            } else RouteResult(ACTION_UNKNOWN, "usage: tab new|next|close|list|<1..5>", false)
+            "theme" -> if (parts.size == 2 && t2 in setOf("blood", "crimson", "ember", "sunlight", "hud", "list")) {
+                RouteResult(ACTION_THEME, t2, false)
+            } else RouteResult(ACTION_UNKNOWN, "usage: theme blood|crimson|ember|sunlight|hud", false)
+            "note", "code" -> RouteResult(ACTION_NOTE, rest1, false)
+            "hud" -> if (parts.size == 2 && t2 == "clear") RouteResult(ACTION_HUD, "clear", false)
+            else RouteResult(ACTION_HUD, rest1, false)
+            "timer" -> {
+                val mins = if (parts.size == 2) t2.toIntOrNull() else null
+                if (mins != null && mins in 1..180) RouteResult(ACTION_HUD, mins.toString(), false)
+                else RouteResult(ACTION_UNKNOWN, "usage: timer <1..180>", false)
+            }
             "apps" -> RouteResult(ACTION_APPS, rest1, false)
             "ls" -> if (t2 == "apps") RouteResult(ACTION_APPS, rest2, false)
             else RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)

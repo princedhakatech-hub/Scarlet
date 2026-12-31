@@ -15,23 +15,121 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 object ScarletPalette {
-    const val BLACK = 0xFF000000.toInt()
-    const val KEY_BG = 0xFF050203.toInt()
-    const val KEY_PRESSED = 0xFF2E050A.toInt()
-    const val KEY_ACCENT_BG = 0xFF3A060B.toInt()
-    const val CRIMSON = 0xFFE50914.toInt()
-    const val SCARLET_BRIGHT = 0xFFFF2A3C.toInt()
-    const val SCARLET_GLOW = 0xFFFF4D5C.toInt()
-    const val EMBER = 0xFF8C1D27.toInt()          // Lifted slightly for OLED readability
-    const val BORDER_DIM = 0xFF4D0B10.toInt()
-    const val BORDER_KEY = 0xFF8B0000.toInt()
-    const val TEXT_MAIN = 0xFFFFECEE.toInt()      // Crisp pale-rose white for active input
-    const val TEXT_MUTED = 0xFFB8323D.toInt()     // WCAG-improved muted crimson (~3.9:1 on #000)
-    const val TEXT_DIM = 0xFF9E2530.toInt()       // Readable hints & timestamps
-    const val TEXT_OK = 0xFFFF7A85.toInt()
-    const val TEXT_WARN = 0xFFFF8833.toInt()
-    const val TEXT_ERR = 0xFFFF2A3C.toInt()
-    const val TRACK_BG = 0xFF1E0407.toInt()
+    var BLACK = 0xFF000000.toInt()
+    var KEY_BG = 0xFF050203.toInt()
+    var KEY_PRESSED = 0xFF2E050A.toInt()
+    var KEY_ACCENT_BG = 0xFF3A060B.toInt()
+    var CRIMSON = 0xFFE50914.toInt()
+    var SCARLET_BRIGHT = 0xFFFF2A3C.toInt()
+    var SCARLET_GLOW = 0xFFFF4D5C.toInt()
+    var EMBER = 0xFF8C1D27.toInt()
+    var BORDER_DIM = 0xFF4D0B10.toInt()
+    var BORDER_KEY = 0xFF8B0000.toInt()
+    var TEXT_MAIN = 0xFFFFECEE.toInt()
+    var TEXT_MUTED = 0xFFB8323D.toInt()
+    var TEXT_DIM = 0xFF9E2530.toInt()
+    var TEXT_OK = 0xFFFF7A85.toInt()
+    var TEXT_WARN = 0xFFFF8833.toInt()
+    var TEXT_ERR = 0xFFFF2A3C.toInt()
+    var TRACK_BG = 0xFF1E0407.toInt()
+
+    @Volatile var activeThemeId: String = "blood"
+        private set
+
+    @Volatile var isHudTheme: Boolean = false
+        private set
+
+    fun applyTheme(themeId: String) {
+        activeThemeId = themeId
+        isHudTheme = themeId == "hud"
+        when (themeId) {
+            "crimson" -> {
+                BLACK = 0xFF000000.toInt()
+                KEY_BG = 0xFF070204.toInt()
+                KEY_PRESSED = 0xFF33060E.toInt()
+                KEY_ACCENT_BG = 0xFF420812.toInt()
+                CRIMSON = 0xFFDC143C.toInt()
+                SCARLET_BRIGHT = 0xFFFF385C.toInt()
+                BORDER_DIM = 0xFF54101C.toInt()
+                BORDER_KEY = 0xFF941129.toInt()
+                TEXT_MAIN = 0xFFFFEDF1.toInt()
+                TEXT_MUTED = 0xFFC23C54.toInt()
+                TEXT_DIM = 0xFFA32B42.toInt()
+                TEXT_OK = 0xFFFF7D94.toInt()
+            }
+            "ember" -> {
+                BLACK = 0xFF000000.toInt()
+                KEY_BG = 0xFF050202.toInt()
+                KEY_PRESSED = 0xFF260606.toInt()
+                KEY_ACCENT_BG = 0xFF300808.toInt()
+                CRIMSON = 0xFFB22222.toInt()
+                SCARLET_BRIGHT = 0xFFD94136.toInt()
+                BORDER_DIM = 0xFF3D0E0E.toInt()
+                BORDER_KEY = 0xFF6B1818.toInt()
+                TEXT_MAIN = 0xFFF2DCDC.toInt()
+                TEXT_MUTED = 0xFF994242.toInt()
+                TEXT_DIM = 0xFF803333.toInt()
+                TEXT_OK = 0xFFD66B6B.toInt()
+            }
+            "sunlight" -> {
+                BLACK = 0xFF000000.toInt()
+                KEY_BG = 0xFF0A0405.toInt()
+                KEY_PRESSED = 0xFF4A0A12.toInt()
+                KEY_ACCENT_BG = 0xFF5C0C16.toInt()
+                CRIMSON = 0xFFFF1E34.toInt()
+                SCARLET_BRIGHT = 0xFFFF4D5E.toInt()
+                BORDER_DIM = 0xFF801C26.toInt()
+                BORDER_KEY = 0xFFCC1F30.toInt()
+                TEXT_MAIN = 0xFFFFFFFF.toInt()
+                TEXT_MUTED = 0xFFFF8590.toInt()
+                TEXT_DIM = 0xFFE6606C.toInt()
+                TEXT_OK = 0xFFFFB3BA.toInt()
+            }
+            "hud" -> {
+                // Concept C — Brutalist Segmented PowerShell HUD skin
+                BLACK = 0xFF000000.toInt()
+                KEY_BG = 0xFF090405.toInt()
+                KEY_PRESSED = 0xFF36080E.toInt()
+                KEY_ACCENT_BG = 0xFFDC143C.toInt()
+                CRIMSON = 0xFFDC143C.toInt()
+                SCARLET_BRIGHT = 0xFFFF2233.toInt()
+                BORDER_DIM = 0xFF591218.toInt()
+                BORDER_KEY = 0xFFA31624.toInt()
+                TEXT_MAIN = 0xFFFFE6E8.toInt()
+                TEXT_MUTED = 0xFFC73847.toInt()
+                TEXT_DIM = 0xFFA82C38.toInt()
+                TEXT_OK = 0xFFFF7A88.toInt()
+            }
+            else -> {
+                // Default "blood"
+                activeThemeId = "blood"
+                BLACK = 0xFF000000.toInt()
+                KEY_BG = 0xFF050203.toInt()
+                KEY_PRESSED = 0xFF2E050A.toInt()
+                KEY_ACCENT_BG = 0xFF3A060B.toInt()
+                CRIMSON = 0xFFE50914.toInt()
+                SCARLET_BRIGHT = 0xFFFF2A3C.toInt()
+                BORDER_DIM = 0xFF4D0B10.toInt()
+                BORDER_KEY = 0xFF8B0000.toInt()
+                TEXT_MAIN = 0xFFFFECEE.toInt()
+                TEXT_MUTED = 0xFFB8323D.toInt()
+                TEXT_DIM = 0xFF9E2530.toInt()
+                TEXT_OK = 0xFFFF7A85.toInt()
+            }
+        }
+    }
+
+    fun fontMultiplier(scale: String): Float = when (scale) {
+        "sm" -> 0.88f
+        "lg" -> 1.16f
+        else -> 1f
+    }
+
+    fun asciiBar(ratio: Float, width: Int = 12): String {
+        val clamped = ratio.coerceIn(0f, 1f)
+        val filled = (clamped * width).roundToInt().coerceIn(0, width)
+        return "[" + "#".repeat(filled) + "-".repeat(width - filled) + "]"
+    }
 
     val MONO: Typeface = Typeface.MONOSPACE
     val MONO_BOLD: Typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)

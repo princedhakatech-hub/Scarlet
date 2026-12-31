@@ -94,6 +94,22 @@ class ScarletImeView(
             invalidate()
         }
 
+    var hapticsEnabled: Boolean = true
+
+    /** Allows hardware Volume-Down key to arm CTRL modifier Termux-style. */
+    fun armCtrlOneShot() {
+        ctrlArmed = true
+        rebuildKeys()
+        invalidate()
+    }
+
+    fun refreshTheme() {
+        bgPaint.color = ScarletPalette.BLACK
+        topRulePaint.color = ScarletPalette.BORDER_DIM
+        rebuildKeys()
+        invalidate()
+    }
+
     private var shifted = false
     private var capsLock = false
     private var ctrlArmed = false
@@ -407,7 +423,7 @@ class ScarletImeView(
                 val idx = findKeyAt(x, y)
                 if (idx >= 0) {
                     pointerKeys.put(pid, idx)
-                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     val out = keys[idx].output
                     if (out == " " && mode != Mode.LOCK) {
                         spaceScrubPointerId = pid
