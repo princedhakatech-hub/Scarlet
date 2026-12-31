@@ -1,9 +1,8 @@
-# SCARLET v0.0.4 — Aliases, Macros, Web Bypass, QR, Backup, Share & Scripts
+# SCARLET v0.0.5 — Contacts, Live Notifications, Voice, Shizuku & SOS
 
-- **Aliases, Macros & `&&` Chaining** (`alias`, `aliases`, `unalias`, `macro`, `macros`, `unmacro`, `cmd1 && cmd2` with depth cap 8)
-- **Quick Web/Search Bypass** (`g <query>`, `yt <query>` direct search skipping Home/Shorts, `map <place>`, `url <link>` with strict `http`/`https` allowlist)
-- **Offline QR Generator** (`qr <text>` pure-Kotlin ISO/IEC 18004 QR matrix, tap to invert white/crimson OLED)
-- **Portable Config Backup** (`export` / `import` `scarlet-backup.json` via Android Storage Access Framework — never exports lock string!)
-- **Share Sheet Receiver** (share `text/plain` into Scarlet for `[1] save note [2] qr [3] copy [4] open url [5] cancel`)
-- **On-Device `.scar` Scripts** (`script new|list|edit|run|rm <name>` with `#`, `set`, `$var`, `echo`, `repeat`, `if`, and safety caps)
-- **Zero dangerous runtime permissions** (keeps the exact same 4 base permissions!)
+- **Contacts & Calling (`call`, `contact`, `sms`, `wa`)** with fuzzy `[1..6]` disambiguation and strictly on-demand `READ_CONTACTS` / `CALL_PHONE` permissions (defaults to safe dialer/compose intents)
+- **Live Notifications in Console (`notif`, `notif <app>`, `notif clear [id]`, `notif setup`)** via `ScarletNotifService` (`NotificationListenerService`)
+- **Voice-to-Command (`voice`)** using Android's `RecognizerIntent` (zero `RECORD_AUDIO` permission!) with `[y/N]` confirmation on call/SMS/SOS commands
+- **Shizuku Bridge (`sh <cmd>`)** with clean timeout & zero-crash setup instructions when Shizuku/`rish` is absent
+- **Emergency SOS (`sos`, `sos set <num>`)** with mandatory `[y/N]` confirmation, optional last-known GPS coordinates, prefilled/direct SMS, and dialer handoff
+- All 11 selected features complete (`#3, #4, #5, #6, #9, #11, #12, #13, #14, #16, #17`) — zero `READ_PHONE_STATE`, zero `RECORD_AUDIO`

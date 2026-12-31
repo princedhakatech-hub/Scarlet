@@ -42,14 +42,20 @@ class MainActivity : Activity() {
     private var history = mutableListOf<String>()
     private var historyCursor = -1
     private var pendingMatches: List<InstalledApp> = emptyList()
+    private var pendingContacts: List<ContactEntry> = emptyList()
+    private var pendingContactMsg: String = ""
     private var pendingMode: String = "open"
     private var pendingShareText: String? = null
+    private var pendingConfirmCmd: String? = null
     private val sessions = mutableListOf(TerminalView.SessionState())
     private var activeSessionIdx = 0
 
     companion object {
         private const val REQ_EXPORT_BACKUP = 401
         private const val REQ_IMPORT_BACKUP = 402
+        private const val REQ_VOICE_INPUT = 403
+        private const val REQ_PERM_CONTACTS = 501
+        private const val REQ_PERM_SOS = 502
         private const val MAX_CHAIN_DEPTH = 8
     }
 
@@ -319,6 +325,24 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
+        if (requestCode == REQ_VOICE_INPUT) {
+            val heard = data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()?.trim().orEmpty()
+            if (heard.isEmpty()) {
+                terminalView.appendOutput("[warn] no speech detected")
+                return
+            }
+            terminalView.appendOutput("voice -> \"$heard\"")
+            val lower = heard.lowercase(Locale.ROOT)
+            if (lower.startsWith("call ") || lower.startsWith("sms ") || lower.startsWith("wa ") || lower.startsWith("sos")) {
+                pendingConfirmCmd = heard
+                terminalView.appendOutput("[confirm] run `$heard`? type y or n")
+                terminalView.setContextHint("confirm [y/N] or ESC to cancel")
+            } else {
+                executeCommand(heard)
+            }
+            return
+        }
         val uri = data?.data ?: return
         when (requestCode) {
             REQ_EXPORT_BACKUP -> {
@@ -584,9 +608,12 @@ class MainActivity : Activity() {
     }
 
     private fun clearPendingMatches() {
-        if (pendingMatches.isNotEmpty() || pendingShareText != null) {
+        if (pendingMatches.isNotEmpty() || pendingContacts.isNotEmpty() || pendingShareText != null || pendingConfirmCmd != null) {
             pendingMatches = emptyList()
+            pendingContacts = emptyList()
+            pendingContactMsg = ""
             pendingShareText = null
+            pendingConfirmCmd = null
             pendingMode = "open"
             terminalView.setContextHint(null)
         }
@@ -658,6 +685,20 @@ class MainActivity : Activity() {
                 prefs.saveHistory(history)
             }
             historyCursor = history.size
+        }
+
+        // Handle pending [y/N] confirmation (for SOS / voice calls & messages)
+        val pendingConfirm = pendingConfirmCmd
+        if (pendingConfirm != null && depth == 0) {
+            val ans = trimmed.lowercase(Locale.ROOT)
+            clearPendingMatches()
+            if (ans == "y" || ans == "yes") {
+                if (pendingConfirm == "__SOS_EXEC__") executeSosConfirmed()
+                else executeCommand(pendingConfirm, depth = 1)
+            } else {
+                terminalView.appendOutput("cancelled")
+            }
+            return
         }
 
         // Feature #3: `cmd1 && cmd2` chaining (respecting quoted strings)
@@ -735,6 +776,12 @@ class MainActivity : Activity() {
                         }
                         else -> terminalView.appendOutput("share cancelled")
                     }
+                } else if (pendingContacts.isNotEmpty() && idx in pendingContacts.indices) {
+                    val chosen = pendingContacts[idx]
+                    val mode = pendingMode
+                    val msg = pendingContactMsg
+                    clearPendingMatches()
+                    executeContactAction(mode, chosen, msg)
                 } else if (pendingMatches.isEmpty() || idx !in pendingMatches.indices) {
                     terminalView.appendOutput("[warn] no pending choice #${res.message} (run `open <query>` first)")
                 } else {
@@ -877,17 +924,49 @@ class MainActivity : Activity() {
                 }
             }
             ScarletNative.ACTION_SCRIPT -> handleScriptCommand(res.message)
+            ScarletNative.ACTION_CALL -> handleContactCommand("call", res.message, "")
+            ScarletNative.ACTION_CONTACT -> handleContactCommand("contact", res.message, "")
+            ScarletNative.ACTION_SMS -> {
+                val p = res.message.split(Regex("\\s+"), limit = 2)
+                handleContactCommand("sms", p.getOrNull(0).orEmpty(), p.getOrNull(1).orEmpty())
+            }
+            ScarletNative.ACTION_WA -> {
+                val p = res.message.split(Regex("\\s+"), limit = 2)
+                handleContactCommand("wa", p.getOrNull(0).orEmpty(), p.getOrNull(1).orEmpty())
+            }
+            ScarletNative.ACTION_NOTIF -> handleNotifCommand(res.message)
+            ScarletNative.ACTION_VOICE -> {
+                val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(
+                        android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                    )
+                    putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "SCARLET command...")
+                }
+                runCatching { startActivityForResult(intent, REQ_VOICE_INPUT) }
+                    .onFailure { terminalView.appendOutput("[err] speech recognizer unavailable") }
+            }
+            ScarletNative.ACTION_SHIZUKU -> {
+                val cmdStr = res.message
+                val appCtx = applicationContext
+                terminalView.appendOutput("running sh: $cmdStr")
+                Thread {
+                    val out = ScarletShizuku.run(appCtx, cmdStr)
+                    runOnUiThread { if (!destroyedFlag) terminalView.appendOutput(out) }
+                }.start()
+            }
+            ScarletNative.ACTION_SOS -> handleSosCommand(res.message)
             ScarletNative.ACTION_TEXT -> {
                 if (trimmed.equals("sysinfo", true) || trimmed.equals("si", true)) {
                     terminalView.appendOutput(actions.sysInfoLines(prefs))
                 } else if (trimmed == "?" || trimmed.equals("help", true)) {
                     terminalView.appendOutput(
                         "apps:   camera | dialer | open <app> | info <app> | apps [filter]\n" +
-                            "hw:     torch [on|off] | wifi | bt | data | dnd | display | sound\n" +
-                            "web:    g <q> | yt <q> | map <place> | url <link> | qr <text>\n" +
-                            "shell:  alias | macro | && | script <op> | note [name] | = <expr>\n" +
-                            "deck:   config | tab | theme | hud | timer | drawer | setup | stats | diag\n" +
-                            "system: export | import | lock | locklen | relock | kb | settings | update"
+                            "comms:  call <who> | contact <who> | sms <who> <msg> | wa <who> <msg>\n" +
+                            "live:   notif [app|clear|setup] | voice | sh <cmd> | sos [set <num>]\n" +
+                            "hw/web: torch [on|off] | wifi..sound | g | yt | map | url | qr\n" +
+                            "shell:  alias | macro | && | script | note | = <expr> | export | import\n" +
+                            "deck:   config | tab | theme | hud | timer | drawer | setup | stats | diag"
                     )
                 } else terminalView.appendOutput(res.message)
             }
@@ -1007,6 +1086,172 @@ class MainActivity : Activity() {
             }
             else -> terminalView.appendOutput("[err] usage: script new|list|edit|run|rm <name>")
         }
+    }
+
+    private fun handleContactCommand(mode: String, target: String, msg: String) {
+        val q = target.trim()
+        if (q.isEmpty()) {
+            terminalView.appendOutput("[err] usage: $mode <number|name>")
+            return
+        }
+        if (ScarletContacts.looksLikePhoneNumber(q)) {
+            executeContactAction(mode, ContactEntry(q, q), msg)
+            return
+        }
+        if (!ScarletContacts.hasReadContacts(this)) {
+            requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), REQ_PERM_CONTACTS)
+            terminalView.appendOutput("[warn] grant Contacts permission once, then rerun `$mode $q`")
+            return
+        }
+        val matches = ScarletContacts.searchContacts(this, q)
+        when {
+            matches.isEmpty() -> terminalView.appendOutput("[err] contact not found: $q")
+            matches.size == 1 -> executeContactAction(mode, matches[0], msg)
+            else -> {
+                pendingContacts = matches
+                pendingMode = mode
+                pendingContactMsg = msg
+                val sb = StringBuilder("matching contacts:\n")
+                matches.forEachIndexed { i, c -> sb.append("  [${i + 1}] ${c.name} (${c.phone})\n") }
+                terminalView.appendOutput(sb.toString().trimEnd())
+                terminalView.setContextHint("pick contact [1-${matches.size}] or ESC to cancel")
+            }
+        }
+    }
+
+    private fun executeContactAction(mode: String, c: ContactEntry, msg: String) {
+        when (mode) {
+            "contact" -> terminalView.appendOutput("  name   ${c.name}\n  phone  ${c.phone}")
+            "call" -> {
+                if (ScarletContacts.dialOrCall(this, c.phone)) {
+                    terminalView.appendOutput("calling ${c.name} (${c.phone})...")
+                } else terminalView.appendOutput("[err] dialer unavailable")
+            }
+            "sms" -> {
+                if (ScarletContacts.openSmsCompose(this, c.phone, msg)) {
+                    terminalView.appendOutput("opening sms to ${c.name}...")
+                } else terminalView.appendOutput("[err] sms app unavailable")
+            }
+            "wa" -> {
+                if (ScarletContacts.openWhatsApp(this, c.phone, msg)) {
+                    terminalView.appendOutput("opening whatsapp to ${c.name}...")
+                } else terminalView.appendOutput("[err] whatsapp unavailable")
+            }
+        }
+    }
+
+    private fun handleNotifCommand(arg: String) {
+        val trimmed = arg.trim()
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (lower == "setup") {
+            runCatching {
+                startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.onFailure { terminalView.appendOutput("[err] notification settings unavailable") }
+            terminalView.appendOutput("enable 'Scarlet Notifications' in settings")
+            return
+        }
+        if (!ScarletNotifService.isEnabled(this)) {
+            terminalView.appendOutput("[warn] notification access not enabled — run `notif setup`")
+            return
+        }
+        if (lower == "clear") {
+            val ok = ScarletNotifService.clearAll()
+            terminalView.appendOutput(if (ok) "[ok] cleared all notifications" else "[err] unable to clear")
+            return
+        }
+        if (lower.startsWith("clear ")) {
+            val id = lower.removePrefix("clear ").trim().toIntOrNull()
+            if (id != null && ScarletNotifService.clearIndex(this, id)) {
+                terminalView.appendOutput("[ok] dismissed notification #$id")
+            } else terminalView.appendOutput("[err] notification not found")
+            return
+        }
+        val filter = if (lower == "list" || lower.isEmpty()) null else trimmed
+        val list = ScarletNotifService.list(this, filter)
+        if (list.isEmpty()) {
+            terminalView.appendOutput("no unread notifications")
+        } else {
+            val sb = StringBuilder()
+            for (n in list) {
+                val snippet = listOf(n.title, n.text).filter { it.isNotEmpty() }.joinToString(": ").take(72)
+                sb.append("  [${n.id}] ${n.appLabel} — $snippet\n")
+            }
+            terminalView.appendOutput(sb.toString().trimEnd())
+        }
+    }
+
+    private fun handleSosCommand(arg: String) {
+        val trimmed = arg.trim()
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (lower.startsWith("set ")) {
+            val num = ScarletContacts.normalizeNumber(trimmed.substring(4))
+            if (num.isEmpty()) {
+                terminalView.appendOutput("[err] usage: sos set <number>")
+                return
+            }
+            prefs.sosNumber = num
+            terminalView.appendOutput("[ok] SOS number saved: $num")
+            return
+        }
+        if (prefs.sosNumber.isBlank()) {
+            terminalView.appendOutput("[warn] no SOS number set — run `sos set <number>` first")
+            return
+        }
+        pendingConfirmCmd = "__SOS_EXEC__"
+        terminalView.appendOutput("[warn] SEND EMERGENCY SOS to ${prefs.sosNumber}? type y to confirm, n to cancel")
+        terminalView.setContextHint("SOS confirm [y/N] or ESC to cancel")
+    }
+
+    @Suppress("MissingPermission")
+    private fun executeSosConfirmed() {
+        val num = prefs.sosNumber
+        if (num.isBlank()) {
+            terminalView.appendOutput("[err] SOS number missing")
+            return
+        }
+        var locPart = "location unavailable"
+        val hasCoarse = checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val hasFine = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (hasCoarse || hasFine) {
+            runCatching {
+                val lm = getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+                val best = listOf(
+                    android.location.LocationManager.GPS_PROVIDER,
+                    android.location.LocationManager.NETWORK_PROVIDER
+                ).mapNotNull { p -> runCatching { lm?.getLastKnownLocation(p) }.getOrNull() }
+                    .maxByOrNull { it.time }
+                if (best != null) {
+                    locPart = "https://maps.google.com/?q=${best.latitude},${best.longitude}"
+                }
+            }
+        } else {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.ACCESS_FINE_LOCATION),
+                REQ_PERM_SOS
+            )
+        }
+        val msg = "EMERGENCY SOS from Scarlet! $locPart"
+        if (ScarletContacts.hasSendSms(this)) {
+            runCatching {
+                val sm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    getSystemService(android.telephony.SmsManager::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    android.telephony.SmsManager.getDefault()
+                }
+                sm?.sendTextMessage(num, null, msg, null, null)
+                terminalView.appendOutput("[ok] SOS SMS sent to $num")
+            }.onFailure {
+                ScarletContacts.openSmsCompose(this, num, msg)
+                terminalView.appendOutput("[warn] opened prefilled SOS SMS")
+            }
+        } else {
+            ScarletContacts.openSmsCompose(this, num, msg)
+            terminalView.appendOutput("[warn] opened prefilled SOS SMS (grant SEND_SMS for direct send)")
+        }
+        ScarletContacts.dialOrCall(this, num)
     }
 
     private fun runDiagnostics() {

@@ -49,6 +49,14 @@ object ScarletNative {
     const val ACTION_QR = 34
     const val ACTION_BACKUP = 35
     const val ACTION_SCRIPT = 36
+    const val ACTION_CALL = 37
+    const val ACTION_CONTACT = 38
+    const val ACTION_SMS = 39
+    const val ACTION_WA = 40
+    const val ACTION_NOTIF = 41
+    const val ACTION_VOICE = 42
+    const val ACTION_SHIZUKU = 43
+    const val ACTION_SOS = 44
 
     private const val TRAP_SENTINEL = -1L
     private const val MAX_CONSECUTIVE_TRAPS = 3
@@ -247,6 +255,13 @@ object ScarletNative {
                 "script", "scripts" -> RouteResult(ACTION_SCRIPT, "list", false)
                 "g", "yt", "map", "url" -> RouteResult(ACTION_UNKNOWN, "usage: g|yt|map|url <query>", false)
                 "qr" -> RouteResult(ACTION_UNKNOWN, "usage: qr <text>", false)
+                "notif" -> RouteResult(ACTION_NOTIF, "list", false)
+                "voice", "mic" -> RouteResult(ACTION_VOICE, "", false)
+                "sos" -> RouteResult(ACTION_SOS, "trigger", false)
+                "call" -> RouteResult(ACTION_UNKNOWN, "usage: call <number|name>", false)
+                "contact" -> RouteResult(ACTION_UNKNOWN, "usage: contact <name>", false)
+                "sms", "wa" -> RouteResult(ACTION_UNKNOWN, "usage: sms|wa <who> <msg>", false)
+                "sh" -> RouteResult(ACTION_UNKNOWN, "usage: sh <command>", false)
                 "diag" -> RouteResult(ACTION_DIAG, "", false)
                 "sysinfo", "si" -> RouteResult(ACTION_TEXT, "SCARLET shell | fallback mode", false)
                 "apps" -> RouteResult(ACTION_APPS, "", false)
@@ -291,6 +306,13 @@ object ScarletNative {
             "g", "yt", "map", "url" -> RouteResult(ACTION_WEB, trimmed, false)
             "qr" -> RouteResult(ACTION_QR, rest1, false)
             "script" -> RouteResult(ACTION_SCRIPT, rest1, false)
+            "call" -> RouteResult(ACTION_CALL, rest1, false)
+            "contact" -> RouteResult(ACTION_CONTACT, rest1, false)
+            "sms" -> RouteResult(ACTION_SMS, rest1, false)
+            "wa" -> RouteResult(ACTION_WA, rest1, false)
+            "notif" -> RouteResult(ACTION_NOTIF, rest1, false)
+            "sh" -> RouteResult(ACTION_SHIZUKU, rest1, false)
+            "sos" -> RouteResult(ACTION_SOS, rest1, false)
             "apps" -> RouteResult(ACTION_APPS, rest1, false)
             "ls" -> if (t2 == "apps") RouteResult(ACTION_APPS, rest2, false)
             else RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)

@@ -87,7 +87,9 @@ class TerminalView(
         "update", "update check", "update check --fresh",
         "alias ", "aliases", "unalias ", "macro ", "macros", "unmacro ",
         "g ", "yt ", "map ", "url ", "qr ", "export", "import",
-        "script new ", "script list", "script edit ", "script run ", "script rm "
+        "script new ", "script list", "script edit ", "script run ", "script rm ",
+        "call ", "contact ", "sms ", "wa ", "notif", "notif setup", "notif clear",
+        "voice", "sh ", "sos", "sos set "
     )
 
     init {

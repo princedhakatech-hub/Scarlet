@@ -106,8 +106,8 @@ jobs:
           echo "$BADGING" | grep -E "^package:|^native-code:|^uses-permission:"
           echo "$BADGING" | grep -q "package: name='dev.scarlet.shell'"
           echo "$BADGING" | grep -q "native-code: 'arm64-v8a'"
-          if echo "$BADGING" | grep -qE "SEND_SMS|READ_PHONE_STATE|ACCESS_FINE_LOCATION|READ_CONTACTS"; then
-            echo "::error::Unexpected high-risk permission detected!"
+          if echo "$BADGING" | grep -qE "READ_PHONE_STATE|RECORD_AUDIO"; then
+            echo "::error::Forbidden permission detected!"
             exit 1
           fi
 

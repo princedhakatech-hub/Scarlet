@@ -44,6 +44,7 @@ class ScarletPrefs(context: Context) {
         private const val KEY_TIMER_END_MS = "timer_end_ms"
         private const val KEY_ALIASES_JSON = "aliases_json"
         private const val KEY_MACROS_JSON = "macros_json"
+        private const val KEY_SOS_NUMBER = "sos_number"
 
         private const val KEY_UPDATE_ETAG = "update_etag"
         private const val KEY_UPDATE_JSON = "update_json"
@@ -139,6 +140,10 @@ class ScarletPrefs(context: Context) {
     var timerEndEpochMs: Long
         get() = safeLong(KEY_TIMER_END_MS, 0L)
         set(value) = prefs.edit().putLong(KEY_TIMER_END_MS, value).apply()
+
+    var sosNumber: String
+        get() = safeString(KEY_SOS_NUMBER, "")
+        set(value) = prefs.edit().putString(KEY_SOS_NUMBER, value.take(24)).apply()
 
     fun getAliases(): MutableMap<String, String> = loadJsonMap(KEY_ALIASES_JSON)
     fun saveAliases(map: Map<String, String>) = saveJsonMap(KEY_ALIASES_JSON, map)

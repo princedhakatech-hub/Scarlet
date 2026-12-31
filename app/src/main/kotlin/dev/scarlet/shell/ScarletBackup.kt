@@ -27,6 +27,7 @@ object ScarletBackup {
         root.put("haptics", prefs.hapticsEnabled)
         root.put("vol_ctrl", prefs.volCtrlEnabled)
         root.put("pinned_hud", prefs.pinnedHudText)
+        root.put("sos_number", prefs.sosNumber)
 
         val aliasesObj = JSONObject()
         for ((k, v) in prefs.getAliases()) aliasesObj.put(k, v)
@@ -79,6 +80,7 @@ object ScarletBackup {
         if (root.has("haptics")) prefs.hapticsEnabled = root.optBoolean("haptics", true)
         if (root.has("vol_ctrl")) prefs.volCtrlEnabled = root.optBoolean("vol_ctrl", true)
         if (root.has("pinned_hud")) prefs.pinnedHudText = root.optString("pinned_hud", "")
+        if (root.has("sos_number")) prefs.sosNumber = root.optString("sos_number", "")
 
         var restoredAliases = 0
         root.optJSONObject("aliases")?.let { obj ->
