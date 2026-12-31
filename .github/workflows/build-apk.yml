@@ -43,7 +43,7 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           "$HOME/.blood/bin/blood" --version
 
-      - name: Check & build Blood core (android-arm64)
+      - name: Check, test & build Blood core (android-arm64)
         shell: bash
         run: |
           set -euo pipefail
@@ -51,6 +51,7 @@ jobs:
           mkdir -p core/build app/src/main/jniLibs/arm64-v8a
           cd core
           blood check
+          blood test
           blood build --emit cdylib \
             --emit-header build/scarlet_android.h \
             --target android-arm64 \
@@ -58,22 +59,27 @@ jobs:
           cd ..
           cp core/build/libscarlet_core.so app/src/main/jniLibs/arm64-v8a/libscarlet_core.so
 
-      - name: Build JNI bridge (libscarlet_jni.so)
+      - name: Build JNI bridge (libscarlet_jni.so, 16 KB aligned)
         shell: bash
         run: |
           set -euo pipefail
           NDK_BIN="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
           "$NDK_BIN/aarch64-linux-android28-clang" \
             -shared -fPIC -O2 -Wall -Wextra \
+            -Werror=return-type -Werror=implicit-function-declaration \
             -Icore/build \
             -Lapp/src/main/jniLibs/arm64-v8a -lscarlet_core \
+            -Wl,-z,max-page-size=16384 \
             -Wl,-rpath,'$ORIGIN' \
             -Wl,-soname,libscarlet_jni.so \
             -o app/src/main/jniLibs/arm64-v8a/libscarlet_jni.so \
             jni/scarlet_jni.c
+          echo "=== verify-abi ==="
+          "$NDK_BIN/llvm-readelf" -h app/src/main/jniLibs/arm64-v8a/libscarlet_core.so | grep "Machine:"
+          "$NDK_BIN/llvm-readelf" -h app/src/main/jniLibs/arm64-v8a/libscarlet_jni.so | grep "Machine:"
           ls -lh app/src/main/jniLibs/arm64-v8a/
 
-      - name: Set up Gradle 8.9
+      - name: Set up Gradle (with caching)
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
@@ -82,8 +88,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gradle assembleDebug --no-daemon
+          if [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x ./gradlew
+            ./gradlew :app:assembleDebug --no-daemon
+          else
+            gradle :app:assembleDebug --no-daemon
+          fi
           ls -lh app/build/outputs/apk/debug/
+
+      - name: Verify APK (permissions, ABIs)
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          BT="$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)"
+          BADGING="$("$BT/aapt2" dump badging "$APK")"
+          echo "$BADGING" | grep -E "^package:|^native-code:|^uses-permission:"
+          echo "$BADGING" | grep -q "package: name='dev.scarlet.shell'"
+          echo "$BADGING" | grep -q "native-code: 'arm64-v8a'"
+          if echo "$BADGING" | grep -qE "SEND_SMS|READ_PHONE_STATE|ACCESS_FINE_LOCATION|READ_CONTACTS"; then
+            echo "::error::Unexpected high-risk permission detected!"
+            exit 1
+          fi
 
       - name: Upload Scarlet APK artifact
         uses: actions/upload-artifact@v4

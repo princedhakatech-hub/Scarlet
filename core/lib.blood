@@ -1,28 +1,55 @@
 namespace scarlet_core
 
-// Action codes returned to the Android Kotlin shell:
-//  0 = show text only (help / sysinfo / ok message / error)
-//  1 = launch camera
-//  2 = launch dialer / phone
-//  3 = torch on
-//  4 = torch off
-//  5 = engage Scarlet lock screen
-//  6 = clear terminal
-//  7 = open app (payload bytes in `out`)
-//  8 = unknown command
-//  9 = check/download/install in-app update
+// Single-source-of-truth ABI contract (mirrored verbatim in ScarletNative.kt):
+//   return value of scarlet_route: packed u64 = (action_code << 32) | written_bytes
+//   recommended `out` buffer capacity: 512 bytes (max input processed: 256 bytes)
+//
+// Action codes:
+//   0 = ACTION_TEXT            (show payload bytes in `out`)
+//   1 = ACTION_CAMERA          (launch camera)
+//   2 = ACTION_DIALER          (launch dialer / phone)
+//   3 = ACTION_TORCH_ON        (rear flash on)
+//   4 = ACTION_TORCH_OFF       (rear flash off)
+//   5 = ACTION_LOCK            (engage Scarlet anti-doomscroll lock screen)
+//   6 = ACTION_CLEAR           (clear terminal scrollback)
+//   7 = ACTION_OPEN_APP        (payload: exact-cased app query)
+//   8 = ACTION_UNKNOWN         (payload: error/usage message)
+//   9 = ACTION_UPDATE          (payload: "install" | "check" | "fresh")
+//  10 = ACTION_APPS            (payload: optional filter query)
+//  11 = ACTION_SETTINGS        (bare Android Settings)
+//  12 = ACTION_SETTINGS_PANEL  (payload: "wifi"|"bt"|"data"|"dnd"|"display"|"sound")
+//  13 = ACTION_HOME_SETTINGS   (default Home launcher picker)
+//  14 = ACTION_IME_SETTINGS    (Android keyboard settings)
+//  15 = ACTION_KB_MODE         (payload: "shell" | "code")
+//  16 = ACTION_LOCKLEN         (payload: validated digits "12".."64")
+//  17 = ACTION_RELOCK          (payload: "screen"|"off"|"5m"|"15m"|"30m"|<raw>)
+//  18 = ACTION_PICK_INDEX      (payload: single digit "1".."6")
+//  19 = ACTION_APP_INFO        (payload: exact-cased app query)
+//  20 = ACTION_DIAG            (run native self-test & diagnostics)
+//  21 = ACTION_TORCH_TOGGLE    (toggle rear flash hardware)
 
-fn starts_with(buf: [u8], prefix: [u8]) -> bool {
-    if buf.len() < prefix.len() { return false }
+const MAX_INPUT_BYTES: u64 = 256u64
+const MAX_PROGRESS_IDX: u64 = 0x7FFF_FFFFu64
+
+fn is_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+fn to_lower_ascii(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+fn eq_bytes_ci(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
     let i: u64 = 0u64
-    while i < prefix.len() {
-        if buf[i] != prefix[i] { return false }
+    while i < a.len() {
+        if to_lower_ascii(a[i]) != to_lower_ascii(b[i]) { return false }
         i = i + 1u64
     }
     true
 }
 
-fn eq_bytes(a: [u8], b: [u8]) -> bool {
+fn eq_bytes_exact(a: [u8], b: [u8]) -> bool {
     if a.len() != b.len() { return false }
     let i: u64 = 0u64
     while i < a.len() {
@@ -35,88 +62,319 @@ fn eq_bytes(a: [u8], b: [u8]) -> bool {
 fn trim_bounds(buf: [u8]) -> (u64, u64) {
     let s: u64 = 0u64
     let e: u64 = buf.len()
-    while s < e && (buf[s] == 32u8 || buf[s] == 9u8 || buf[s] == 10u8 || buf[s] == 13u8) {
+    while s < e && is_ws(buf[s]) {
         s = s + 1u64
     }
-    while e > s && (buf[e - 1u64] == 32u8 || buf[e - 1u64] == 9u8 || buf[e - 1u64] == 10u8 || buf[e - 1u64] == 13u8) {
+    while e > s && is_ws(buf[e - 1u64]) {
         e = e - 1u64
     }
     (s, e)
 }
 
-fn pack(action: u64, src: [u8], mut out: [u8]) -> u64 {
+// Finds the first whitespace-delimited token inside `buf`, returning (tok_start, tok_end, rest_start).
+fn split_first_token(buf: [u8]) -> (u64, u64, u64) {
+    let (s, e) = trim_bounds(buf)
+    if s >= e { return (0u64, 0u64, 0u64) }
+    let p: u64 = s
+    while p < e && !is_ws(buf[p]) {
+        p = p + 1u64
+    }
+    let r: u64 = p
+    while r < e && is_ws(buf[r]) {
+        r = r + 1u64
+    }
+    (s, p, r)
+}
+
+fn parse_digits_u64(buf: [u8]) -> u64 {
+    if buf.len() == 0u64 || buf.len() > 6u64 { return 0u64 }
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < buf.len() {
+        let b = buf[i]
+        if b < 48u8 || b > 57u8 { return 0u64 }
+        acc = acc * 10u64 + (b - 48u8).to_u64()
+        i = i + 1u64
+    }
+    acc
+}
+
+fn copy_into(src: [u8], mut out: [u8]) -> u64 {
     let n = if src.len() < out.len() { src.len() } else { out.len() }
     let i: u64 = 0u64
     while i < n {
         out[i] = src[i]
         i = i + 1u64
     }
+    n
+}
+
+fn pack(action: u64, src: [u8], mut out: [u8]) -> u64 {
+    let n = copy_into(src, mut out)
     (action << 32u64) | n
 }
 
-// Routes a typed Scarlet command into:
-//   return value: packed u64 = (action_code << 32) | written_bytes
+// Writes compiled core version into `out`, returning byte count.
+@export("scarlet_core_version")
+pub fn scarlet_core_version(mut out: [u8]) -> u32 {
+    copy_into("blood 0.0.28 / core 0.0.2", mut out).to_u32()
+}
+
+// Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
 @export("scarlet_route")
 pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
+    if raw.len() > MAX_INPUT_BYTES {
+        return pack(8u64, "input too long (max 256 bytes)", mut out)
+    }
+
     let (s, e) = trim_bounds(raw)
     if s >= e { return 0u64 }
     let cmd = raw[s..e]
 
-    if eq_bytes(cmd, "camera") || eq_bytes(cmd, "cam") {
-        return pack(1u64, "launching camera...", mut out)
-    }
-    if eq_bytes(cmd, "dialer") || eq_bytes(cmd, "phone") {
-        return pack(2u64, "opening dialer...", mut out)
-    }
-    if eq_bytes(cmd, "torch on") || eq_bytes(cmd, "flash on") {
-        return pack(3u64, "[ok] hardware flash = ON", mut out)
-    }
-    if eq_bytes(cmd, "torch off") || eq_bytes(cmd, "flash off") {
-        return pack(4u64, "[ok] hardware flash = OFF", mut out)
-    }
-    if eq_bytes(cmd, "lock") || eq_bytes(cmd, "lk") {
-        return pack(5u64, "engaging scarlet lock...", mut out)
-    }
-    if eq_bytes(cmd, "clear") || eq_bytes(cmd, "cls") {
-        return pack(6u64, "", mut out)
-    }
-    if eq_bytes(cmd, "help") || eq_bytes(cmd, "?") {
-        return pack(0u64, "cmds: camera, dialer, open <app>, torch on|off, settings, update, lock, sysinfo, clear, help", mut out)
-    }
-    if eq_bytes(cmd, "update") || eq_bytes(cmd, "update check") {
-        return pack(9u64, "checking github releases...", mut out)
-    }
-    if eq_bytes(cmd, "sysinfo") || eq_bytes(cmd, "si") {
-        return pack(0u64, "SCARLET shell | core: blood 0.0.28", mut out)
-    }
-    if starts_with(cmd, "open ") {
-        let arg = cmd[5u64..cmd.len()]
-        let (as_, ae) = trim_bounds(arg)
-        if as_ < ae {
-            return pack(7u64, arg[as_..ae], mut out)
+    let (t1s, t1e, r1) = split_first_token(cmd)
+    let tok1 = cmd[t1s..t1e]
+    let rest1 = cmd[r1..cmd.len()]
+
+    // Single-digit disambiguation pick (1..6)
+    if tok1.len() == 1u64 && rest1.len() == 0u64 {
+        let ch = tok1[0u64]
+        if ch >= 49u8 && ch <= 54u8 {
+            return pack(18u64, tok1, mut out)
         }
-        return pack(8u64, "usage: open <app>", mut out)
     }
+
+    // Single-token commands (ASCII case-insensitive)
+    if rest1.len() == 0u64 {
+        if eq_bytes_ci(tok1, "camera") || eq_bytes_ci(tok1, "cam") {
+            return pack(1u64, "launching camera...", mut out)
+        }
+        if eq_bytes_ci(tok1, "dialer") || eq_bytes_ci(tok1, "phone") {
+            return pack(2u64, "opening dialer...", mut out)
+        }
+        if eq_bytes_ci(tok1, "lock") || eq_bytes_ci(tok1, "lk") {
+            return pack(5u64, "engaging scarlet lock...", mut out)
+        }
+        if eq_bytes_ci(tok1, "clear") || eq_bytes_ci(tok1, "cls") {
+            return pack(6u64, "", mut out)
+        }
+        if eq_bytes_ci(tok1, "help") || eq_bytes_ci(tok1, "?") {
+            return pack(0u64, "cmds: camera, dialer, open <app>, info <app>, apps [filter], torch [on|off], settings [home], wifi|bt|data|dnd|display|sound, kb shell|code, lock, locklen <12..64>, relock, diag, update [check|--fresh], sysinfo, clear, help", mut out)
+        }
+        if eq_bytes_ci(tok1, "diag") {
+            return pack(20u64, "", mut out)
+        }
+        if eq_bytes_ci(tok1, "sysinfo") || eq_bytes_ci(tok1, "si") {
+            return pack(0u64, "SCARLET shell | core: blood 0.0.28", mut out)
+        }
+        if eq_bytes_ci(tok1, "apps") {
+            return pack(10u64, "", mut out)
+        }
+        if eq_bytes_ci(tok1, "settings") {
+            return pack(11u64, "", mut out)
+        }
+        if eq_bytes_ci(tok1, "exit-launcher") {
+            return pack(13u64, "", mut out)
+        }
+        if eq_bytes_ci(tok1, "wifi") {
+            return pack(12u64, "wifi", mut out)
+        }
+        if eq_bytes_ci(tok1, "bt") || eq_bytes_ci(tok1, "bluetooth") {
+            return pack(12u64, "bt", mut out)
+        }
+        if eq_bytes_ci(tok1, "data") {
+            return pack(12u64, "data", mut out)
+        }
+        if eq_bytes_ci(tok1, "dnd") {
+            return pack(12u64, "dnd", mut out)
+        }
+        if eq_bytes_ci(tok1, "display") {
+            return pack(12u64, "display", mut out)
+        }
+        if eq_bytes_ci(tok1, "sound") {
+            return pack(12u64, "sound", mut out)
+        }
+        if eq_bytes_ci(tok1, "update") {
+            return pack(9u64, "install", mut out)
+        }
+        if eq_bytes_ci(tok1, "relock") {
+            return pack(17u64, "status", mut out)
+        }
+        if eq_bytes_ci(tok1, "open") {
+            return pack(8u64, "usage: open <app>", mut out)
+        }
+        if eq_bytes_ci(tok1, "torch") || eq_bytes_ci(tok1, "flash") {
+            return pack(21u64, "", mut out)
+        }
+        if eq_bytes_ci(tok1, "info") {
+            return pack(8u64, "usage: info <app>", mut out)
+        }
+        if eq_bytes_ci(tok1, "kb") {
+            return pack(8u64, "usage: kb shell|code", mut out)
+        }
+        if eq_bytes_ci(tok1, "locklen") {
+            return pack(8u64, "usage: locklen <12..64>", mut out)
+        }
+        return pack(8u64, "unknown command (try: help)", mut out)
+    }
+
+    // Multi-token commands (handles collapsed extra spaces automatically!)
+    let (t2s, t2e, r2) = split_first_token(rest1)
+    let tok2 = rest1[t2s..t2e]
+    let rest2 = rest1[r2..rest1.len()]
+
+    if eq_bytes_ci(tok1, "open") {
+        return pack(7u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "info") {
+        return pack(19u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "apps") {
+        return pack(10u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "ls") && eq_bytes_ci(tok2, "apps") {
+        return pack(10u64, rest2, mut out)
+    }
+    if eq_bytes_ci(tok1, "torch") || eq_bytes_ci(tok1, "flash") {
+        if rest2.len() == 0u64 && eq_bytes_ci(tok2, "on") {
+            return pack(3u64, "[ok] hardware flash = ON", mut out)
+        }
+        if rest2.len() == 0u64 && eq_bytes_ci(tok2, "off") {
+            return pack(4u64, "[ok] hardware flash = OFF", mut out)
+        }
+        return pack(8u64, "usage: torch on|off", mut out)
+    }
+    if eq_bytes_ci(tok1, "settings") {
+        if rest2.len() == 0u64 && eq_bytes_ci(tok2, "home") {
+            return pack(13u64, "", mut out)
+        }
+        return pack(8u64, "usage: settings [home]", mut out)
+    }
+    if eq_bytes_ci(tok1, "ime") {
+        if rest2.len() == 0u64 && eq_bytes_ci(tok2, "setup") {
+            return pack(14u64, "", mut out)
+        }
+        return pack(8u64, "usage: ime setup", mut out)
+    }
+    if eq_bytes_ci(tok1, "kb") {
+        if rest2.len() == 0u64 && eq_bytes_ci(tok2, "code") {
+            return pack(15u64, "code", mut out)
+        }
+        if rest2.len() == 0u64 && eq_bytes_ci(tok2, "shell") {
+            return pack(15u64, "shell", mut out)
+        }
+        return pack(8u64, "usage: kb shell|code", mut out)
+    }
+    if eq_bytes_ci(tok1, "locklen") {
+        if rest2.len() == 0u64 {
+            let n = parse_digits_u64(tok2)
+            if n >= 12u64 && n <= 64u64 {
+                return pack(16u64, tok2, mut out)
+            }
+        }
+        return pack(8u64, "usage: locklen <12..64>", mut out)
+    }
+    if eq_bytes_ci(tok1, "relock") {
+        if rest2.len() == 0u64 {
+            if eq_bytes_ci(tok2, "screen") { return pack(17u64, "screen", mut out) }
+            if eq_bytes_ci(tok2, "off") { return pack(17u64, "off", mut out) }
+            if eq_bytes_ci(tok2, "5m") { return pack(17u64, "5m", mut out) }
+            if eq_bytes_ci(tok2, "15m") { return pack(17u64, "15m", mut out) }
+            if eq_bytes_ci(tok2, "30m") { return pack(17u64, "30m", mut out) }
+        }
+        return pack(8u64, "usage: relock screen|5m|15m|30m|off", mut out)
+    }
+    if eq_bytes_ci(tok1, "update") {
+        if eq_bytes_ci(tok2, "check") {
+            if rest2.len() == 0u64 {
+                return pack(9u64, "check", mut out)
+            }
+            if eq_bytes_ci(rest2, "--fresh") {
+                return pack(9u64, "fresh", mut out)
+            }
+        }
+        if rest2.len() == 0u64 && eq_bytes_ci(tok2, "--fresh") {
+            return pack(9u64, "fresh", mut out)
+        }
+        return pack(8u64, "usage: update [check [--fresh]]", mut out)
+    }
+
     pack(8u64, "unknown command (try: help)", mut out)
 }
 
-// Strict character-by-character lock string check (no trimming, exact case).
-// Returns: 1 = unlocked, 0 = incomplete/mismatch
+// Strict character-by-character lock string check (100% CASE-SENSITIVE, no trimming,
+// constant-time-style XOR accumulation, NEVER unlocks on empty target!).
+// Returns: 1 = unlocked, 0 = incomplete/mismatch/empty
 @export("scarlet_check_lock")
 pub fn scarlet_check_lock(target: [u8], typed: [u8]) -> u32 {
-    if eq_bytes(target, typed) { 1u32 } else { 0u32 }
+    if target.len() == 0u64 || target.len() != typed.len() { return 0u32 }
+    let diff: u8 = 0u8
+    let i: u64 = 0u64
+    while i < target.len() {
+        diff = diff | (target[i] ^ typed[i])
+        i = i + 1u64
+    }
+    if diff == 0u8 { 1u32 } else { 0u32 }
 }
 
-// Prefix match progress for live lock progress bar.
+// Prefix match progress for live lock progress bar (overflow-safe, 100% case-sensitive).
 // Returns matched prefix length; stops at first mismatch (sets bit 31 on error).
 @export("scarlet_lock_progress")
 pub fn scarlet_lock_progress(target: [u8], typed: [u8]) -> u32 {
+    if target.len() == 0u64 {
+        return if typed.len() == 0u64 { 0u32 } else { 0x8000_0000u32 }
+    }
     let i: u64 = 0u64
-    while i < typed.len() {
+    while i < typed.len() && i <= MAX_PROGRESS_IDX {
         if i >= target.len() || typed[i] != target[i] {
             return 0x8000_0000u32 | i.to_u32()
         }
         i = i + 1u64
     }
+    if i > MAX_PROGRESS_IDX {
+        return 0x8000_0000u32 | MAX_PROGRESS_IDX.to_u32()
+    }
     i.to_u32()
+}
+
+// Pure Blood unit tests (executed via `blood test` on CI or host with linker).
+test "case insensitive commands and whitespace collapse" {
+    let out: [u8; 256] = [0u8; 256]
+    let r1 = scarlet_route("  Camera  ", mut out)
+    assert (r1 >> 32u64) == 1u64
+    let r2 = scarlet_route("TORCH    ON", mut out)
+    assert (r2 >> 32u64) == 3u64
+    let r3 = scarlet_route("Settings   Home", mut out)
+    assert (r3 >> 32u64) == 13u64
+    let r4 = scarlet_route("UPDATE  CHECK  --fresh", mut out)
+    assert (r4 >> 32u64) == 9u64
+    let n4 = r4 & 0xFFFF_FFFFu64
+    assert eq_bytes_exact(out[0u64..n4], "fresh")
+}
+
+test "open preserves payload casing and locklen validates bounds" {
+    let out: [u8; 256] = [0u8; 256]
+    let r = scarlet_route("OPEN   WhatsApp", mut out)
+    assert (r >> 32u64) == 7u64
+    let n = r & 0xFFFF_FFFFu64
+    assert eq_bytes_exact(out[0u64..n], "WhatsApp")
+
+    assert (scarlet_route("locklen 11", mut out) >> 32u64) == 8u64
+    assert (scarlet_route("locklen 12", mut out) >> 32u64) == 16u64
+    assert (scarlet_route("locklen 64", mut out) >> 32u64) == 16u64
+    assert (scarlet_route("locklen 65", mut out) >> 32u64) == 8u64
+    assert (scarlet_route("locklen abc", mut out) >> 32u64) == 8u64
+    assert (scarlet_route("3", mut out) >> 32u64) == 18u64
+    assert (scarlet_route("9", mut out) >> 32u64) == 8u64
+    assert (scarlet_route("diag", mut out) >> 32u64) == 20u64
+    assert (scarlet_route("torch", mut out) >> 32u64) == 21u64
+    assert (scarlet_route("info Camera", mut out) >> 32u64) == 19u64
+}
+
+test "lock checker is case sensitive and rejects empty target" {
+    assert scarlet_check_lock("", "") == 0u32
+    assert scarlet_check_lock("K9xQ", "K9xQ") == 1u32
+    assert scarlet_check_lock("K9xQ", "k9xQ") == 0u32
+    assert scarlet_check_lock("K9xQ", "K9x") == 0u32
+    assert scarlet_lock_progress("K9xQ", "K9") == 2u32
+    assert scarlet_lock_progress("K9xQ", "K8x") == (0x8000_0000u32 | 1u32)
 }

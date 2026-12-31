@@ -3,39 +3,89 @@ package dev.scarlet.shell
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
+import java.security.MessageDigest
 import java.util.Locale
 
 data class InstalledApp(val label: String, val packageName: String)
 
+sealed class OpenResult {
+    data class Launched(val label: String) : OpenResult()
+    data class Multiple(val matches: List<InstalledApp>) : OpenResult()
+    data class NotFound(val query: String) : OpenResult()
+    data class Error(val message: String) : OpenResult()
+}
+
 class SystemActions(private val context: Context) {
     private val pm = context.packageManager
-    private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
     private var torchCameraId: String? = null
     private var appsCache: List<InstalledApp> = emptyList()
+
+    @Volatile
+    var isTorchOn: Boolean = false
+        private set
+
+    private var callbackRegistered = false
+    private val torchCallback = object : CameraManager.TorchCallback() {
+        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+            if (torchCameraId == null || cameraId == torchCameraId) {
+                isTorchOn = enabled
+            }
+        }
+
+        override fun onTorchModeUnavailable(cameraId: String) {
+            if (cameraId == torchCameraId) {
+                isTorchOn = false
+            }
+        }
+    }
 
     init {
         refreshApps()
         torchCameraId = findTorchCameraId()
     }
 
-    private fun findTorchCameraId(): String? = try {
-        cameraManager.cameraIdList.firstOrNull { id ->
-            val chars = cameraManager.getCameraCharacteristics(id)
-            val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            val facing = chars.get(CameraCharacteristics.LENS_FACING)
-            hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK
+    fun registerCallbacks() {
+        if (callbackRegistered) return
+        val cm = cameraManager ?: return
+        runCatching {
+            cm.registerTorchCallback(torchCallback, Handler(Looper.getMainLooper()))
+            callbackRegistered = true
         }
-    } catch (_: Throwable) {
-        null
+    }
+
+    fun unregisterCallbacks() {
+        if (!callbackRegistered) return
+        val cm = cameraManager ?: return
+        runCatching { cm.unregisterTorchCallback(torchCallback) }
+        callbackRegistered = false
+    }
+
+    private fun findTorchCameraId(): String? {
+        val cm = cameraManager ?: return null
+        return try {
+            cm.cameraIdList.firstOrNull { id ->
+                val chars = cm.getCameraCharacteristics(id)
+                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val facing = chars.get(CameraCharacteristics.LENS_FACING)
+                hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun refreshApps(): List<InstalledApp> {
@@ -53,20 +103,60 @@ class SystemActions(private val context: Context) {
                 )
             }
             .distinctBy { it.packageName }
+            .filter { it.packageName != context.packageName } // Avoid recursive self-launch spam
             .sortedBy { it.label.lowercase(Locale.ROOT) }
         return appsCache
     }
 
     fun indexedAppCount(): Int = appsCache.size
 
+    /** Exact matches first, then prefix matches, then substring matches. */
     fun listApps(filter: String? = null): List<InstalledApp> {
         if (appsCache.isEmpty()) refreshApps()
         val f = filter?.trim()?.lowercase(Locale.ROOT).orEmpty()
-        return if (f.isEmpty()) appsCache
-        else appsCache.filter {
-            it.label.lowercase(Locale.ROOT).contains(f) ||
-                it.packageName.lowercase(Locale.ROOT).contains(f)
+        if (f.isEmpty()) return appsCache
+        return appsCache
+            .filter {
+                it.label.lowercase(Locale.ROOT).contains(f) ||
+                    it.packageName.lowercase(Locale.ROOT).contains(f)
+            }
+            .sortedWith(
+                compareBy<InstalledApp>(
+                    { app ->
+                        val lbl = app.label.lowercase(Locale.ROOT)
+                        when {
+                            lbl == f -> 0
+                            lbl.startsWith(f) -> 1
+                            else -> 2
+                        }
+                    },
+                    { it.label.lowercase(Locale.ROOT) }
+                )
+            )
+    }
+
+    fun findAppCompletions(prefix: String): List<String> {
+        val p = prefix.trim().lowercase(Locale.ROOT)
+        if (appsCache.isEmpty()) refreshApps()
+        return appsCache
+            .map { it.label }
+            .filter { p.isEmpty() || it.lowercase(Locale.ROOT).startsWith(p) }
+            .take(10)
+    }
+
+    fun formatAppsList(filter: String? = null): String {
+        val list = listApps(filter)
+        if (list.isEmpty()) {
+            return if (filter.isNullOrBlank()) "no apps indexed" else "no apps matching '$filter'"
         }
+        val shown = list.take(24).joinToString("   ") { it.label.lowercase(Locale.ROOT) }
+        val suffix = if (list.size > 24) "  (+${list.size - 24} more)" else ""
+        val header = if (filter.isNullOrBlank()) {
+            "apps (${list.size}): "
+        } else {
+            "matches (${list.size}): "
+        }
+        return header + shown + suffix
     }
 
     fun launchCamera(): Boolean = tryStart(
@@ -74,13 +164,9 @@ class SystemActions(private val context: Context) {
         Intent(MediaStore.ACTION_IMAGE_CAPTURE)
     )
 
-    fun launchDialer(): Boolean = tryStart(
-        Intent(Intent.ACTION_DIAL)
-    )
+    fun launchDialer(): Boolean = tryStart(Intent(Intent.ACTION_DIAL))
 
-    fun openSettings(): Boolean = tryStart(
-        Intent(Settings.ACTION_SETTINGS)
-    )
+    fun openSettings(): Boolean = tryStart(Intent(Settings.ACTION_SETTINGS))
 
     fun openHomeSettings(): Boolean = tryStart(
         Intent(Settings.ACTION_HOME_SETTINGS),
@@ -92,69 +178,142 @@ class SystemActions(private val context: Context) {
         Intent(Settings.ACTION_SETTINGS)
     )
 
+    fun openNotificationSettings(): Boolean = tryStart(
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+        Intent(Settings.ACTION_SETTINGS)
+    )
+
+    fun openBatterySettings(): Boolean = tryStart(
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+        Intent(Settings.ACTION_SETTINGS)
+    )
+
+    /** Uses API 29+ Settings.Panel bottom sheets for wifi/sound with clean classic fallbacks. */
     fun openSettingsPanel(panel: String): Boolean = when (panel) {
-        "wifi" -> tryStart(Intent(Settings.ACTION_WIFI_SETTINGS))
+        "wifi" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            tryStart(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY), Intent(Settings.ACTION_WIFI_SETTINGS))
+        } else {
+            tryStart(Intent(Settings.ACTION_WIFI_SETTINGS))
+        }
         "bt", "bluetooth" -> tryStart(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
         "data" -> tryStart(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS), Intent(Settings.ACTION_WIRELESS_SETTINGS))
         "dnd" -> tryStart(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), Intent(Settings.ACTION_SOUND_SETTINGS))
         "display" -> tryStart(Intent(Settings.ACTION_DISPLAY_SETTINGS))
-        "sound" -> tryStart(Intent(Settings.ACTION_SOUND_SETTINGS))
+        "sound" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            tryStart(Intent(Settings.Panel.ACTION_VOLUME), Intent(Settings.ACTION_SOUND_SETTINGS))
+        } else {
+            tryStart(Intent(Settings.ACTION_SOUND_SETTINGS))
+        }
         else -> tryStart(Intent(Settings.ACTION_SETTINGS))
     }
 
+    fun openAppInfo(query: String): OpenResult {
+        val matches = resolveMatches(query)
+        return when {
+            matches.isEmpty() -> OpenResult.NotFound(query)
+            matches.size == 1 -> {
+                val app = matches[0]
+                val ok = tryStart(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${app.packageName}")
+                    )
+                )
+                if (ok) OpenResult.Launched("info: ${app.label.lowercase(Locale.ROOT)}")
+                else OpenResult.Error("cannot open info for ${app.label}")
+            }
+            else -> OpenResult.Multiple(matches.take(6))
+        }
+    }
+
+    fun uninstallApp(query: String): OpenResult {
+        val matches = resolveMatches(query)
+        return when {
+            matches.isEmpty() -> OpenResult.NotFound(query)
+            matches.size == 1 -> {
+                val app = matches[0]
+                val ok = tryStart(
+                    Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.packageName}"))
+                )
+                if (ok) OpenResult.Launched("uninstall dialog: ${app.label.lowercase(Locale.ROOT)}")
+                else OpenResult.Error("cannot uninstall ${app.label}")
+            }
+            else -> OpenResult.Multiple(matches.take(6))
+        }
+    }
+
     fun setTorch(on: Boolean): String {
+        val cm = cameraManager ?: return "[err] camera service unavailable"
         val id = torchCameraId ?: findTorchCameraId()?.also { torchCameraId = it }
             ?: return "[err] no rear flash hardware found"
         return try {
-            cameraManager.setTorchMode(id, on)
+            cm.setTorchMode(id, on)
+            isTorchOn = on
             if (on) "[ok] hardware flash = ON" else "[ok] hardware flash = OFF"
         } catch (t: Throwable) {
-            "[err] torch: ${t.message ?: "unavailable"}"
+            "[err] torch unavailable: ${t.message ?: "busy"}"
         }
     }
 
-    fun openApp(query: String): String {
+    fun toggleTorch(): String = setTorch(!isTorchOn)
+
+    private fun resolveMatches(query: String): List<InstalledApp> {
         val q = query.trim().lowercase(Locale.ROOT)
-        if (q.isEmpty()) return "usage: open <app>"
-        if (q == "camera" || q == "cam") {
-            return if (launchCamera()) "launching camera..." else "[err] camera unavailable"
-        }
-        if (q == "dialer" || q == "phone") {
-            return if (launchDialer()) "opening dialer..." else "[err] dialer unavailable"
-        }
+        if (q.isEmpty()) return emptyList()
         if (appsCache.isEmpty()) refreshApps()
         val exact = appsCache.firstOrNull { it.label.lowercase(Locale.ROOT) == q }
-        val matches = if (exact != null) listOf(exact) else listApps(q)
-        if (matches.isEmpty()) {
-            refreshApps()
-            val retry = listApps(q)
-            if (retry.isEmpty()) return "[err] app not found: $query"
-            return launchFromMatches(retry)
-        }
-        return launchFromMatches(matches)
+        if (exact != null) return listOf(exact)
+        val first = listApps(q)
+        if (first.isNotEmpty()) return first
+        refreshApps()
+        return listApps(q)
     }
 
-    private fun launchFromMatches(matches: List<InstalledApp>): String {
-        if (matches.size == 1) {
-            val app = matches[0]
-            val launch = pm.getLaunchIntentForPackage(app.packageName)
-                ?: return "[err] cannot launch ${app.label}"
-            return try {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(launch)
-                "launching ${app.label.lowercase(Locale.ROOT)}..."
-            } catch (t: Throwable) {
-                "[err] failed: ${t.message}"
-            }
+    fun openApp(query: String): OpenResult {
+        val q = query.trim().lowercase(Locale.ROOT)
+        if (q.isEmpty()) return OpenResult.Error("usage: open <app>")
+        if (q == "camera" || q == "cam") {
+            return if (launchCamera()) OpenResult.Launched("camera")
+            else OpenResult.Error("camera unavailable")
         }
-        val sb = StringBuilder("multiple matches:\n")
-        matches.take(6).forEachIndexed { idx, app ->
-            sb.append("  [${idx + 1}] ${app.label}\n")
+        if (q == "dialer" || q == "phone") {
+            return if (launchDialer()) OpenResult.Launched("dialer")
+            else OpenResult.Error("dialer unavailable")
         }
-        return sb.toString().trimEnd()
+        val matches = resolveMatches(q)
+        return when {
+            matches.isEmpty() -> OpenResult.NotFound(query)
+            matches.size == 1 -> launchApp(matches[0])
+            else -> OpenResult.Multiple(matches.take(6))
+        }
+    }
+
+    fun launchApp(app: InstalledApp): OpenResult {
+        val launch = pm.getLaunchIntentForPackage(app.packageName)
+            ?: return OpenResult.Error("cannot launch ${app.label}")
+        return try {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launch)
+            OpenResult.Launched(app.label.lowercase(Locale.ROOT))
+        } catch (t: Throwable) {
+            OpenResult.Error("failed: ${t.message ?: t.javaClass.simpleName}")
+        }
     }
 
     private fun tryStart(vararg intents: Intent): Boolean {
+        for (i in intents) {
+            try {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (i.resolveActivity(pm) != null) {
+                    context.startActivity(i)
+                    return true
+                }
+            } catch (_: Throwable) {
+                // try next candidate
+            }
+        }
+        // Final attempt without resolveActivity in case of strict visibility filter
         for (i in intents) {
             try {
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -167,36 +326,38 @@ class SystemActions(private val context: Context) {
         return false
     }
 
-    fun batteryPercent(): Int {
-        val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-        return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
+    fun batteryPercent(): Int = try {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
+    } catch (_: Throwable) {
+        0
     }
 
-    fun networkLabel(): String {
-        return try {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val net = cm.activeNetwork ?: return "OFF"
-            val caps = cm.getNetworkCapabilities(net) ?: return "OFF"
-            when {
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELL"
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ETH"
-                else -> "NET"
-            }
-        } catch (_: Throwable) {
-            "OFF"
+    fun networkLabel(): String = try {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val net = cm?.activeNetwork ?: return "OFF"
+        val caps = cm.getNetworkCapabilities(net) ?: return "OFF"
+        when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELL"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ETH"
+            else -> "NET"
         }
+    } catch (_: Throwable) {
+        "OFF"
     }
 
-    fun freeRamGb(): String {
-        return try {
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+    fun freeRamGb(): String = try {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        if (am == null) {
+            "?G"
+        } else {
             val mi = ActivityManager.MemoryInfo()
             am.getMemoryInfo(mi)
             String.format(Locale.US, "%.1fG", mi.availMem / (1024.0 * 1024.0 * 1024.0))
-        } catch (_: Throwable) {
-            "?G"
         }
+    } catch (_: Throwable) {
+        "?G"
     }
 
     fun uptimeLabel(): String {
@@ -206,12 +367,22 @@ class SystemActions(private val context: Context) {
         return "${h}h ${m}m"
     }
 
-    fun sysInfoLines(): String {
-        val coreLabel = if (ScarletNative.isNativeReady) "blood 0.0.28 (native)" else "kotlin fallback"
+    fun appCertSha256(): String = try {
+        val pkg = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        val cert = pkg.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray() ?: return "none"
+        MessageDigest.getInstance("SHA-256").digest(cert)
+            .joinToString("") { String.format(Locale.US, "%02X", it) }
+    } catch (_: Throwable) {
+        "unavailable"
+    }
+
+    fun sysInfoLines(prefs: ScarletPrefs): String {
+        val torch = if (isTorchOn) "ON" else "OFF"
         return buildString {
-            appendLine("  os     android ${Build.VERSION.RELEASE}  /  core  $coreLabel")
+            appendLine("  os     android ${Build.VERSION.RELEASE}  /  core  ${ScarletNative.coreVersion}")
             appendLine("  apps   ${appsCache.size} indexed  /  ram  ${freeRamGb()} free")
-            append("  up     ${uptimeLabel()}  /  bat  ${batteryPercent()}% (${networkLabel()})")
+            appendLine("  up     ${uptimeLabel()}  /  bat  ${batteryPercent()}% (${networkLabel()})")
+            append("  lock   ${prefs.challengeLength} chars (${prefs.relockPolicy})  /  torch  $torch")
         }
     }
 }

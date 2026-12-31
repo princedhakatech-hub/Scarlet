@@ -1,10 +1,15 @@
 package dev.scarlet.shell
 
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 /**
  * Direct JNI wrapper into Blood 0.0.28's native android-arm64 `libscarlet_core.so`.
- * Includes a crash-loop guard so the launcher stays usable even if native loading fails.
+ *
+ * Single-source-of-truth ABI action codes (mirrored verbatim from core/lib.blood):
+ *   0..18 — see constants below.
+ * Includes trap detection, consecutive-trap circuit breaker, empty-target lock protection,
+ * full fallback parity, and `selfTest()`.
  */
 object ScarletNative {
     const val ACTION_TEXT = 0
@@ -17,54 +22,110 @@ object ScarletNative {
     const val ACTION_OPEN_APP = 7
     const val ACTION_UNKNOWN = 8
     const val ACTION_UPDATE = 9
+    const val ACTION_APPS = 10
+    const val ACTION_SETTINGS = 11
+    const val ACTION_SETTINGS_PANEL = 12
+    const val ACTION_HOME_SETTINGS = 13
+    const val ACTION_IME_SETTINGS = 14
+    const val ACTION_KB_MODE = 15
+    const val ACTION_LOCKLEN = 16
+    const val ACTION_RELOCK = 17
+    const val ACTION_PICK_INDEX = 18
+    const val ACTION_APP_INFO = 19
+    const val ACTION_DIAG = 20
+    const val ACTION_TORCH_TOGGLE = 21
+
+    private const val TRAP_SENTINEL = -1L
+    private const val MAX_CONSECUTIVE_TRAPS = 3
+    private const val MAX_INPUT_BYTES = 256
+    private const val OUT_BUF_BYTES = 512
 
     data class RouteResult(val action: Int, val message: String, val fromBlood: Boolean)
     data class LockProgress(val matchedLen: Int, val hasError: Boolean)
 
-    @Volatile
-    var isNativeReady: Boolean = false
+    @Volatile var isNativeReady: Boolean = false
         private set
 
-    @Volatile
-    var loadError: String? = null
+    @Volatile var loadError: String? = null
         private set
+
+    @Volatile var lastTrapSummary: String? = null
+        private set
+
+    @Volatile var coreVersion: String = "kotlin fallback"
+        private set
+
+    @Volatile private var consecutiveTraps = 0
 
     init {
         try {
             System.loadLibrary("scarlet_core")
             System.loadLibrary("scarlet_jni")
-            nativeThreadEnter()
+            val verBuf = ByteArray(128)
+            val verLen = nativeCoreVersion(verBuf)
+            coreVersion = if (verLen > 0) {
+                String(verBuf, 0, verLen.coerceAtMost(verBuf.size), StandardCharsets.UTF_8)
+            } else {
+                "blood native"
+            }
             isNativeReady = true
         } catch (t: Throwable) {
             isNativeReady = false
             loadError = t.message ?: t.javaClass.simpleName
+            coreVersion = "kotlin fallback"
         }
     }
 
-    @JvmStatic private external fun nativeThreadEnter(): Int
     @JvmStatic private external fun nativeRoute(rawCmd: ByteArray, outBuf: ByteArray): Long
     @JvmStatic private external fun nativeCheckLock(target: ByteArray, typed: ByteArray): Int
     @JvmStatic private external fun nativeLockProgress(target: ByteArray, typed: ByteArray): Int
+    @JvmStatic private external fun nativeCoreVersion(outBuf: ByteArray): Int
     @JvmStatic private external fun nativeLastTrapCode(): Int
+    @JvmStatic private external fun nativeLastTrapMsg(): String
+
+    private fun recordTrap(context: String) {
+        val code = runCatching { nativeLastTrapCode() }.getOrDefault(-1)
+        val msg = runCatching { nativeLastTrapMsg() }.getOrDefault("")
+        lastTrapSummary = "$context trap=$code ${msg.trim()}".trim()
+        consecutiveTraps++
+        if (consecutiveTraps >= MAX_CONSECUTIVE_TRAPS) {
+            isNativeReady = false
+            loadError = lastTrapSummary
+        }
+    }
 
     fun route(input: String): RouteResult {
         if (isNativeReady) {
             try {
                 val raw = input.toByteArray(StandardCharsets.UTF_8)
-                val out = ByteArray(512)
+                val out = ByteArray(OUT_BUF_BYTES)
                 val packed = nativeRoute(raw, out)
-                val action = (packed ushr 32).toInt()
-                val len = (packed and 0xFFFF_FFFFL).toInt().coerceIn(0, out.size)
-                val msg = String(out, 0, len, StandardCharsets.UTF_8)
-                return RouteResult(action, msg, fromBlood = true)
-            } catch (_: Throwable) {
-                // Fall through cleanly to safe Kotlin emergency router
+                if (packed == TRAP_SENTINEL) {
+                    recordTrap("route")
+                } else {
+                    if (packed == 0L && input.isNotBlank()) {
+                        val trapCode = nativeLastTrapCode()
+                        if (trapCode != 0) {
+                            recordTrap("route")
+                            return fallbackRoute(input)
+                        }
+                    }
+                    consecutiveTraps = 0
+                    val action = (packed ushr 32).toInt()
+                    val len = (packed and 0xFFFF_FFFFL).toInt().coerceIn(0, out.size)
+                    val msg = String(out, 0, len, StandardCharsets.UTF_8)
+                    return RouteResult(action, msg, fromBlood = true)
+                }
+            } catch (t: Throwable) {
+                lastTrapSummary = "route exc: ${t.message ?: t.javaClass.simpleName}"
             }
         }
         return fallbackRoute(input)
     }
 
+    /** Strictly case-sensitive; NEVER unlocks on empty target! */
     fun checkLock(target: String, typed: String): Boolean {
+        if (target.isEmpty()) return false
         if (isNativeReady) {
             try {
                 val res = nativeCheckLock(
@@ -72,14 +133,18 @@ object ScarletNative {
                     typed.toByteArray(StandardCharsets.UTF_8)
                 )
                 return res == 1
-            } catch (_: Throwable) {
-                // Fallback below
+            } catch (t: Throwable) {
+                lastTrapSummary = "checkLock exc: ${t.message ?: t.javaClass.simpleName}"
             }
         }
         return target == typed
     }
 
+    /** Strictly case-sensitive prefix progress; rejects empty target safely! */
     fun lockProgress(target: String, typed: String): LockProgress {
+        if (target.isEmpty()) {
+            return LockProgress(0, hasError = typed.isNotEmpty())
+        }
         if (isNativeReady) {
             try {
                 val res = nativeLockProgress(
@@ -89,8 +154,8 @@ object ScarletNative {
                 val hasErr = (res and Int.MIN_VALUE) != 0
                 val matched = res and 0x7FFF_FFFF
                 return LockProgress(matched, hasErr)
-            } catch (_: Throwable) {
-                // Fallback below
+            } catch (t: Throwable) {
+                lastTrapSummary = "lockProgress exc: ${t.message ?: t.javaClass.simpleName}"
             }
         }
         var i = 0
@@ -103,27 +168,105 @@ object ScarletNative {
         return LockProgress(i, hasError = false)
     }
 
+    /** Quick diagnostic self-test verifying JNI round-trip cleanly. */
+    fun selfTest(): String {
+        if (!isNativeReady) return "[warn] native inactive: ${loadError ?: "unavailable"}"
+        val rHelp = route("HELP")
+        val lockOk = checkLock("AbCd", "AbCd") && !checkLock("AbCd", "abcd") && !checkLock("", "")
+        val progOk = lockProgress("AbCd", "Ab").let { it.matchedLen == 2 && !it.hasError }
+        return if (rHelp.fromBlood && rHelp.action == ACTION_TEXT && lockOk && progOk) {
+            "[ok] blood self-test passed ($coreVersion)"
+        } else {
+            "[err] blood self-test failed (route=${rHelp.action}, lock=$lockOk, prog=$progOk)"
+        }
+    }
+
+    /** 100% parity fallback router matching core/lib.blood ASCII rules. */
     private fun fallbackRoute(input: String): RouteResult {
-        val cmd = input.trim()
-        return when {
-            cmd.isEmpty() -> RouteResult(ACTION_TEXT, "", false)
-            cmd == "camera" || cmd == "cam" -> RouteResult(ACTION_CAMERA, "launching camera...", false)
-            cmd == "dialer" || cmd == "phone" -> RouteResult(ACTION_DIALER, "opening dialer...", false)
-            cmd == "torch on" || cmd == "flash on" -> RouteResult(ACTION_TORCH_ON, "[ok] hardware flash = ON", false)
-            cmd == "torch off" || cmd == "flash off" -> RouteResult(ACTION_TORCH_OFF, "[ok] hardware flash = OFF", false)
-            cmd == "lock" || cmd == "lk" -> RouteResult(ACTION_LOCK, "engaging scarlet lock...", false)
-            cmd == "clear" || cmd == "cls" -> RouteResult(ACTION_CLEAR, "", false)
-            cmd == "update" || cmd == "update check" -> RouteResult(ACTION_UPDATE, "checking github releases...", false)
-            cmd == "help" || cmd == "?" -> RouteResult(
-                ACTION_TEXT,
-                "cmds: camera, dialer, open <app>, torch on|off, settings, update, lock, sysinfo, clear, help",
-                false
-            )
-            cmd == "sysinfo" || cmd == "si" -> RouteResult(ACTION_TEXT, "SCARLET shell | fallback mode", false)
-            cmd.startsWith("open ") -> {
-                val arg = cmd.removePrefix("open ").trim()
-                if (arg.isNotEmpty()) RouteResult(ACTION_OPEN_APP, arg, false)
-                else RouteResult(ACTION_UNKNOWN, "usage: open <app>", false)
+        if (input.toByteArray(StandardCharsets.UTF_8).size > MAX_INPUT_BYTES) {
+            return RouteResult(ACTION_UNKNOWN, "input too long (max 256 bytes)", false)
+        }
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return RouteResult(ACTION_TEXT, "", false)
+
+        val parts = trimmed.split(Regex("\\s+"))
+        val t1 = parts[0].lowercase(Locale.ROOT)
+        val rest1 = if (parts.size > 1) trimmed.substring(parts[0].length).trim() else ""
+        val t2 = parts.getOrNull(1)?.lowercase(Locale.ROOT) ?: ""
+        val rest2 = if (parts.size > 2) parts.drop(2).joinToString(" ") else ""
+
+        if (parts.size == 1 && t1.length == 1 && t1[0] in '1'..'6') {
+            return RouteResult(ACTION_PICK_INDEX, t1, false)
+        }
+
+        if (parts.size == 1) {
+            return when (t1) {
+                "camera", "cam" -> RouteResult(ACTION_CAMERA, "launching camera...", false)
+                "dialer", "phone" -> RouteResult(ACTION_DIALER, "opening dialer...", false)
+                "lock", "lk" -> RouteResult(ACTION_LOCK, "engaging scarlet lock...", false)
+                "clear", "cls" -> RouteResult(ACTION_CLEAR, "", false)
+                "help", "?" -> RouteResult(
+                    ACTION_TEXT,
+                    "cmds: camera, dialer, open <app>, info <app>, apps [filter], torch [on|off], settings [home], wifi|bt|data|dnd|display|sound, kb shell|code, lock, locklen <12..64>, relock, diag, update [check|--fresh], sysinfo, clear, help",
+                    false
+                )
+                "diag" -> RouteResult(ACTION_DIAG, "", false)
+                "sysinfo", "si" -> RouteResult(ACTION_TEXT, "SCARLET shell | fallback mode", false)
+                "apps" -> RouteResult(ACTION_APPS, "", false)
+                "settings" -> RouteResult(ACTION_SETTINGS, "", false)
+                "exit-launcher" -> RouteResult(ACTION_HOME_SETTINGS, "", false)
+                "wifi" -> RouteResult(ACTION_SETTINGS_PANEL, "wifi", false)
+                "bt", "bluetooth" -> RouteResult(ACTION_SETTINGS_PANEL, "bt", false)
+                "data" -> RouteResult(ACTION_SETTINGS_PANEL, "data", false)
+                "dnd" -> RouteResult(ACTION_SETTINGS_PANEL, "dnd", false)
+                "display" -> RouteResult(ACTION_SETTINGS_PANEL, "display", false)
+                "sound" -> RouteResult(ACTION_SETTINGS_PANEL, "sound", false)
+                "update" -> RouteResult(ACTION_UPDATE, "install", false)
+                "relock" -> RouteResult(ACTION_RELOCK, "status", false)
+                "open" -> RouteResult(ACTION_UNKNOWN, "usage: open <app>", false)
+                "torch", "flash" -> RouteResult(ACTION_TORCH_TOGGLE, "", false)
+                "info" -> RouteResult(ACTION_UNKNOWN, "usage: info <app>", false)
+                "kb" -> RouteResult(ACTION_UNKNOWN, "usage: kb shell|code", false)
+                "locklen" -> RouteResult(ACTION_UNKNOWN, "usage: locklen <12..64>", false)
+                else -> RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)
+            }
+        }
+
+        return when (t1) {
+            "open" -> RouteResult(ACTION_OPEN_APP, rest1, false)
+            "info" -> RouteResult(ACTION_APP_INFO, rest1, false)
+            "apps" -> RouteResult(ACTION_APPS, rest1, false)
+            "ls" -> if (t2 == "apps") RouteResult(ACTION_APPS, rest2, false)
+            else RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)
+            "torch", "flash" -> when {
+                parts.size == 2 && t2 == "on" -> RouteResult(ACTION_TORCH_ON, "[ok] hardware flash = ON", false)
+                parts.size == 2 && t2 == "off" -> RouteResult(ACTION_TORCH_OFF, "[ok] hardware flash = OFF", false)
+                else -> RouteResult(ACTION_UNKNOWN, "usage: torch on|off", false)
+            }
+            "settings" -> if (parts.size == 2 && t2 == "home") RouteResult(ACTION_HOME_SETTINGS, "", false)
+            else RouteResult(ACTION_UNKNOWN, "usage: settings [home]", false)
+            "ime" -> if (parts.size == 2 && t2 == "setup") RouteResult(ACTION_IME_SETTINGS, "", false)
+            else RouteResult(ACTION_UNKNOWN, "usage: ime setup", false)
+            "kb" -> when {
+                parts.size == 2 && t2 == "code" -> RouteResult(ACTION_KB_MODE, "code", false)
+                parts.size == 2 && t2 == "shell" -> RouteResult(ACTION_KB_MODE, "shell", false)
+                else -> RouteResult(ACTION_UNKNOWN, "usage: kb shell|code", false)
+            }
+            "locklen" -> {
+                val n = if (parts.size == 2) t2.toIntOrNull() else null
+                if (n != null && n in 12..64) RouteResult(ACTION_LOCKLEN, n.toString(), false)
+                else RouteResult(ACTION_UNKNOWN, "usage: locklen <12..64>", false)
+            }
+            "relock" -> if (parts.size == 2 && t2 in setOf("screen", "off", "5m", "15m", "30m")) {
+                RouteResult(ACTION_RELOCK, t2, false)
+            } else {
+                RouteResult(ACTION_UNKNOWN, "usage: relock screen|5m|15m|30m|off", false)
+            }
+            "update" -> when {
+                t2 == "check" && parts.size == 2 -> RouteResult(ACTION_UPDATE, "check", false)
+                t2 == "check" && parts.size == 3 && rest2.equals("--fresh", true) -> RouteResult(ACTION_UPDATE, "fresh", false)
+                t2 == "--fresh" && parts.size == 2 -> RouteResult(ACTION_UPDATE, "fresh", false)
+                else -> RouteResult(ACTION_UNKNOWN, "usage: update [check [--fresh]]", false)
             }
             else -> RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)
         }

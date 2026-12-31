@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import org.json.JSONObject
 import java.io.File
@@ -16,16 +17,27 @@ import java.util.Locale
 
 /**
  * Zero-dependency, fail-closed GitHub Releases in-app updater for Scarlet.
- * - ETag / If-None-Match caching to avoid GitHub unauthenticated rate limits
- * - Live HTTPS streaming download with terminal progress bar ([######----] 60%)
- * - Fail-closed verification: 64-hex APK SHA-256 + packageName + non-downgrade versionCode
- *   + exact signing cert SHA-256 match against the installed Scarlet app
- * - Direct Android PackageInstaller handoff via ScarletApkProvider (zero Chrome!)
+ *
+ * Plan 2 hardening:
+ * - ETag / If-None-Match caching + `--fresh` bypass + corrupt-cache auto-clear
+ * - Strict `APK File SHA-256` extraction (never accidentally grabs Signing Cert SHA-256)
+ * - HTTPS host allowlist on redirects (`github.com`, `api.github.com`, `*.githubusercontent.com`)
+ * - Free-space check + 50 MB hard APK cap
+ * - Cooperative `isCancelled` callback for clean Activity destruction
+ * - Smooth throttled progress updates (every 5% or >=200ms) for single-line progress bar
+ * - Signing cert verification supporting rotated cert history on API 28+
+ * - Safe age/version-aware `cleanupUpdateCache()` (never wipes active installer APK mid-install)
+ * - Records `lastAttemptedUpdateCode` before launching PackageInstaller
  */
 object ScarletUpdater {
 
     const val RELEASES_API_URL = "https://api.github.com/repos/princedhakatech-hub/Scarlet/releases/latest"
     private const val MAX_REDIRECTS = 6
+    private const val MAX_APK_BYTES = 50L * 1024L * 1024L // 50 MB hard safety cap
+    private const val MIN_FREE_BYTES = 10L * 1024L * 1024L
+    private const val CACHE_MAX_AGE_MS = 15L * 60_000L
+    private const val PROGRESS_MIN_INTERVAL_MS = 200L
+
     private val SHA256_REGEX = Regex("\\b[A-Fa-f0-9]{64}\\b")
     private val MD_LINK_REGEX = Regex("\\[([^\\]]+)]\\([^)]+\\)")
 
@@ -43,18 +55,43 @@ object ScarletUpdater {
 
     sealed class Result {
         data object UpToDate : Result()
+        data object Cancelled : Result()
         data class InstalledLaunched(val version: String) : Result()
         data class NeedsInstallPermission(val version: String) : Result()
         data class Failed(val reason: String) : Result()
     }
 
-    fun cleanupUpdateCache(context: Context) {
+    /**
+     * Deletes stale cached APKs only when older than 15 minutes OR already installed
+     * (prevents wiping `scarlet-update.apk` out from under an active PackageInstaller).
+     */
+    fun cleanupUpdateCache(context: Context, prefs: ScarletPrefs) {
         runCatching {
             val dir = File(context.cacheDir, ScarletApkProvider.UPDATE_DIR_NAME)
-            if (dir.exists()) {
-                dir.listFiles()?.forEach { it.delete() }
+            if (!dir.exists()) return@runCatching
+            val currentCode = runCatching {
+                context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+            }.getOrDefault(0L)
+            val alreadyInstalled = prefs.lastAttemptedUpdateCode > 0L &&
+                currentCode >= prefs.lastAttemptedUpdateCode
+            val now = System.currentTimeMillis()
+            dir.listFiles()?.forEach { f ->
+                val isStale = (now - f.lastModified()) > CACHE_MAX_AGE_MS
+                if (alreadyInstalled || isStale) {
+                    f.delete()
+                }
+            }
+            if (alreadyInstalled) {
+                prefs.lastAttemptedUpdateCode = 0L
             }
         }
+    }
+
+    fun isAllowedHost(host: String): Boolean {
+        val h = host.lowercase(Locale.ROOT)
+        return h == "github.com" ||
+            h == "api.github.com" ||
+            h.endsWith(".githubusercontent.com")
     }
 
     fun normalizeTag(raw: String): String {
@@ -67,11 +104,18 @@ object ScarletUpdater {
         return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
     }
 
+    /** Strictly extracts `APK File SHA-256` (never accidentally grabs `Signing Cert SHA-256`). */
     fun extractSha256(body: String): String {
-        val line = body.lineSequence().firstOrNull {
-            it.contains("APK", ignoreCase = true) && it.contains("SHA", ignoreCase = true)
-        } ?: body.lineSequence().firstOrNull { it.contains("SHA-256", ignoreCase = true) }
-        return line?.let { SHA256_REGEX.find(it)?.value?.uppercase(Locale.US) } ?: ""
+        val apkLine = body.lineSequence().firstOrNull { line ->
+            line.contains("APK", ignoreCase = true) &&
+                line.contains("SHA-256", ignoreCase = true) &&
+                !line.contains("Cert", ignoreCase = true)
+        } ?: body.lineSequence().firstOrNull { line ->
+            line.contains("APK", ignoreCase = true) &&
+                line.contains("SHA", ignoreCase = true) &&
+                !line.contains("Cert", ignoreCase = true)
+        }
+        return apkLine?.let { SHA256_REGEX.find(it)?.value?.uppercase(Locale.US) } ?: ""
     }
 
     fun parseBullets(body: String, maxItems: Int = 4): List<String> {
@@ -142,6 +186,9 @@ object ScarletUpdater {
         if (tagName.isBlank() || apkUrl.isBlank() || !apkUrl.startsWith("https://")) {
             return null
         }
+        val host = runCatching { URL(apkUrl).host }.getOrDefault("")
+        if (!isAllowedHost(host)) return null
+
         return ReleaseInfo(
             tagName = tagName,
             apkName = apkName,
@@ -152,37 +199,43 @@ object ScarletUpdater {
         )
     }
 
-    /**
-     * Checks latest GitHub release, downloads APK in-app with live progress bar,
-     * verifies SHA-256 + package name + versionCode + signing cert fingerprint,
-     * and launches Android PackageInstaller directly.
-     */
     fun checkAndUpdate(
         context: Context,
         prefs: ScarletPrefs,
         checkOnly: Boolean = false,
+        bypassCache: Boolean = false,
+        isCancelled: () -> Boolean = { false },
         onLog: (String) -> Unit
     ): Result {
         val pm = context.packageManager
         val pkgInfo = try {
             pm.getPackageInfo(context.packageName, 0)
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             return Result.Failed("cannot read local package info")
         }
         val localVersionName = pkgInfo.versionName ?: "0.0.1"
         val localVersionCode = pkgInfo.longVersionCode
 
+        if (isCancelled()) return Result.Cancelled
+
         val jsonText = try {
-            fetchLatestReleaseJson(prefs, localVersionName)
+            fetchLatestReleaseJson(prefs, localVersionName, bypassCache)
         } catch (t: Throwable) {
             return Result.Failed("network: ${t.message ?: t.javaClass.simpleName}")
         }
 
+        if (isCancelled()) return Result.Cancelled
+
         val info = try {
             parseReleaseJson(jsonText)
-        } catch (t: Throwable) {
-            return Result.Failed("invalid release metadata")
-        } ?: return Result.Failed("no signed .apk asset found in latest release")
+        } catch (_: Throwable) {
+            // Auto-clear corrupt cached JSON/ETag so next attempt recovers cleanly!
+            prefs.clearUpdateCachePrefs()
+            return Result.Failed("invalid release metadata (cache cleared — retry)")
+        } ?: run {
+            prefs.clearUpdateCachePrefs()
+            return Result.Failed("no trusted signed .apk asset found in latest release")
+        }
 
         if (!isRemoteNewer(info.tagName, localVersionName)) {
             onLog("[ok] up to date (v$localVersionName)")
@@ -197,14 +250,28 @@ object ScarletUpdater {
             return Result.Failed("release missing valid 64-hex APK File SHA-256 (aborted)")
         }
 
+        prefs.updateSha256 = info.sha256
+        prefs.lastUpdateTag = info.displayVersion
+
         if (checkOnly) {
             onLog("run `update` to download & install")
             return Result.UpToDate
         }
 
+        if (info.apkSizeBytes > MAX_APK_BYTES) {
+            return Result.Failed("APK exceeds 50 MB safety cap (${info.formattedSize})")
+        }
+
+        val requiredSpace = maxOf(info.apkSizeBytes * 2L, MIN_FREE_BYTES)
+        if (context.cacheDir.usableSpace < requiredSpace) {
+            return Result.Failed("low storage — free up at least ${formatSizeMb(requiredSpace)}")
+        }
+
         // Stream APK into cacheDir/updates/scarlet-update.apk
         val updatesDir = File(context.cacheDir, ScarletApkProvider.UPDATE_DIR_NAME)
-        if (!updatesDir.exists()) updatesDir.mkdirs()
+        if (!updatesDir.exists() && !updatesDir.mkdirs()) {
+            return Result.Failed("cannot create update cache directory")
+        }
         val apkFile = File(updatesDir, ScarletApkProvider.UPDATE_FILE_NAME)
         if (apkFile.exists()) apkFile.delete()
 
@@ -213,8 +280,13 @@ object ScarletUpdater {
             expectedBytes = info.apkSizeBytes,
             dest = apkFile,
             userAgent = "Scarlet/$localVersionName",
+            isCancelled = isCancelled,
             onLog = onLog
         )
+        if (downloadErr == "__CANCELLED__") {
+            apkFile.delete()
+            return Result.Cancelled
+        }
         if (downloadErr != null) {
             apkFile.delete()
             return Result.Failed(downloadErr)
@@ -233,9 +305,9 @@ object ScarletUpdater {
             return Result.Failed("sha-256 mismatch (deleted corrupted APK)")
         }
 
-        // Fail-closed Gate 2: Package name, non-downgrade versionCode, exact signing cert match
+        // Fail-closed Gate 2: Package name, non-downgrade versionCode, exact/rotated signing cert match
         onLog("verifying package & signature...")
-        val verifyErr = verifyArchiveMatchesInstalled(context, apkFile, localVersionCode)
+        val (verifyErr, archiveCode) = verifyArchiveMatchesInstalled(context, apkFile, localVersionCode)
         if (verifyErr != null) {
             apkFile.delete()
             return Result.Failed(verifyErr)
@@ -256,6 +328,14 @@ object ScarletUpdater {
             return Result.NeedsInstallPermission(info.displayVersion)
         }
 
+        if (isCancelled()) {
+            apkFile.delete()
+            return Result.Cancelled
+        }
+
+        // Record attempted versionCode so startup cleanup won't wipe APK mid-install
+        prefs.lastAttemptedUpdateCode = archiveCode
+
         // Direct PackageInstaller handoff via ScarletApkProvider (zero Chrome!)
         return try {
             val contentUri = Uri.parse(
@@ -269,12 +349,17 @@ object ScarletUpdater {
             onLog("launching installer for ${info.displayVersion}...")
             Result.InstalledLaunched(info.displayVersion)
         } catch (t: Throwable) {
+            prefs.lastAttemptedUpdateCode = 0L
             apkFile.delete()
             Result.Failed("installer launch failed: ${t.message}")
         }
     }
 
-    private fun fetchLatestReleaseJson(prefs: ScarletPrefs, versionName: String): String {
+    private fun fetchLatestReleaseJson(
+        prefs: ScarletPrefs,
+        versionName: String,
+        bypassCache: Boolean
+    ): String {
         val now = System.currentTimeMillis()
         var conn: HttpURLConnection? = null
         try {
@@ -285,9 +370,11 @@ object ScarletUpdater {
                 instanceFollowRedirects = true
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "Scarlet/$versionName")
-                val etag = prefs.updateETag
-                if (etag.isNotBlank() && prefs.cachedUpdateJson.isNotBlank()) {
-                    setRequestProperty("If-None-Match", etag)
+                if (!bypassCache) {
+                    val etag = prefs.updateETag
+                    if (etag.isNotBlank() && prefs.cachedUpdateJson.isNotBlank()) {
+                        setRequestProperty("If-None-Match", etag)
+                    }
                 }
             }
             val code = conn.responseCode
@@ -308,7 +395,14 @@ object ScarletUpdater {
                     prefs.lastUpdateCheckMs = now
                     body
                 }
-                403 -> throw IllegalStateException("github rate limit (HTTP 403) — try again shortly")
+                403 -> {
+                    val resetEpochSec = conn.getHeaderField("X-RateLimit-Reset")?.toLongOrNull()
+                    if (resetEpochSec != null) {
+                        val waitMin = (((resetEpochSec * 1000L) - now) / 60_000L).coerceAtLeast(1L)
+                        throw IllegalStateException("github rate limit (HTTP 403) — retry in ~${waitMin}m")
+                    }
+                    throw IllegalStateException("github rate limit (HTTP 403) — try again shortly")
+                }
                 404 -> throw IllegalStateException("no published release yet (HTTP 404)")
                 else -> throw IllegalStateException("HTTP $code")
             }
@@ -322,14 +416,20 @@ object ScarletUpdater {
         expectedBytes: Long,
         dest: File,
         userAgent: String,
+        isCancelled: () -> Boolean,
         onLog: (String) -> Unit
     ): String? {
         var currentUrl = startUrl
         var conn: HttpURLConnection? = null
         try {
             for (hop in 0..MAX_REDIRECTS) {
+                if (isCancelled()) return "__CANCELLED__"
                 if (!currentUrl.startsWith("https://")) {
                     return "refusing non-HTTPS redirect"
+                }
+                val host = runCatching { URL(currentUrl).host }.getOrDefault("")
+                if (!isAllowedHost(host)) {
+                    return "refusing redirect to untrusted host ($host)"
                 }
                 conn?.disconnect()
                 conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
@@ -351,22 +451,33 @@ object ScarletUpdater {
                 }
 
                 val total = conn.contentLengthLong.takeIf { it > 0L } ?: expectedBytes
+                if (total > MAX_APK_BYTES) {
+                    return "APK exceeds 50 MB safety cap"
+                }
+
                 val buf = ByteArray(16 * 1024)
                 var downloaded = 0L
-                var lastBucket = -1
+                var lastPct = -5
+                var lastEmitMs = 0L
 
+                onLog("downloading [----------] 0%")
                 conn.inputStream.use { input ->
                     FileOutputStream(dest).use { output ->
                         while (true) {
+                            if (isCancelled()) return "__CANCELLED__"
                             val n = input.read(buf)
                             if (n <= 0) break
-                            output.write(buf, 0, n)
                             downloaded += n
+                            if (downloaded > MAX_APK_BYTES) {
+                                return "APK stream exceeded 50 MB safety cap"
+                            }
+                            output.write(buf, 0, n)
                             if (total > 0L) {
                                 val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                                val bucket = pct / 20
-                                if (bucket > lastBucket && pct in 1..100) {
-                                    lastBucket = bucket
+                                val nowMs = SystemClock.elapsedRealtime()
+                                if (pct == 100 || (pct - lastPct >= 5 && nowMs - lastEmitMs >= PROGRESS_MIN_INTERVAL_MS)) {
+                                    lastPct = pct
+                                    lastEmitMs = nowMs
                                     val filled = (pct / 10).coerceIn(0, 10)
                                     val bar = "#".repeat(filled) + "-".repeat(10 - filled)
                                     onLog("downloading [$bar] $pct%")
@@ -407,30 +518,45 @@ object ScarletUpdater {
         context: Context,
         apkFile: File,
         installedVersionCode: Long
-    ): String? {
+    ): Pair<String?, Long> {
         val pm = context.packageManager
         val flags = PackageManager.GET_SIGNING_CERTIFICATES
         val archive = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
-            ?: return "invalid APK archive"
+            ?: return ("invalid APK archive" to 0L)
         if (archive.packageName != context.packageName) {
-            return "package mismatch (${archive.packageName})"
+            return ("package mismatch (${archive.packageName})" to 0L)
         }
-        if (archive.longVersionCode < installedVersionCode) {
-            return "refusing downgrade (${archive.longVersionCode} < $installedVersionCode)"
+        val archiveCode = archive.longVersionCode
+        if (archiveCode < installedVersionCode) {
+            return ("refusing downgrade ($archiveCode < $installedVersionCode)" to 0L)
         }
 
         val installed = pm.getPackageInfo(context.packageName, flags)
-        val installedSigners = installed.signingInfo?.apkContentsSigners
-        val archiveSigners = archive.signingInfo?.apkContentsSigners
-        if (installedSigners.isNullOrEmpty() || archiveSigners.isNullOrEmpty()) {
-            return "missing signing certificate info"
+        val installedInfo = installed.signingInfo
+        val archiveInfo = archive.signingInfo
+        if (installedInfo == null || archiveInfo == null) {
+            return ("missing signing certificate info" to 0L)
         }
-        val installedHashes = installedSigners.map { sha256Hex(it.toByteArray()) }.toSet()
-        val archiveHashes = archiveSigners.map { sha256Hex(it.toByteArray()) }.toSet()
-        if (installedHashes.intersect(archiveHashes).isEmpty()) {
-            return "signing cert mismatch — refusing untrusted APK"
+
+        val installedSigners = buildSet {
+            installedInfo.apkContentsSigners?.forEach { add(sha256Hex(it.toByteArray())) }
+            if (!installedInfo.hasMultipleSigners()) {
+                installedInfo.signingCertificateHistory?.forEach { add(sha256Hex(it.toByteArray())) }
+            }
         }
-        return null
+        val archiveSigners = buildSet {
+            archiveInfo.apkContentsSigners?.forEach { add(sha256Hex(it.toByteArray())) }
+            if (!archiveInfo.hasMultipleSigners()) {
+                archiveInfo.signingCertificateHistory?.forEach { add(sha256Hex(it.toByteArray())) }
+            }
+        }
+        if (installedSigners.isEmpty() || archiveSigners.isEmpty()) {
+            return ("missing signing certificate bytes" to 0L)
+        }
+        if (installedSigners.intersect(archiveSigners).isEmpty()) {
+            return ("signing cert mismatch — refusing untrusted APK" to 0L)
+        }
+        return (null to archiveCode)
     }
 
     private fun sha256Hex(bytes: ByteArray): String =

@@ -1,42 +1,67 @@
 package dev.scarlet.shell
 
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.widget.FrameLayout
 
 /**
  * System-wide Android InputMethodService hosting the Scarlet Hacker Keyboard.
- * Can be enabled in Android Settings -> System -> Keyboard -> Scarlet Hacker Keyboard
- * for use inside Termux and other apps.
+ * Plan 1 upgrades:
+ * - Selection-aware backspace (`getSelectedText` check)
+ * - Respects `IME_FLAG_NO_ENTER_ACTION` for multiline apps (Termux/notes/messages)
+ * - Dynamic Enter action keycap (`GO`, `SRCH`, `SEND`, `DONE`, `NEXT`, `RET`/`EXEC`)
+ * - Resets stuck modifiers cleanly on `onFinishInputView`
+ * - Bottom gesture-bar / navigation-bar `WindowInsets` padding
+ * - Punctuation `CTRL` combos (`CTRL+[`, `CTRL+]`, `CTRL+/`)
+ * - `KB` mode cycle button (SHELL <-> CODE) system-wide
  */
 class ScarletImeService : InputMethodService() {
     private var imeView: ScarletImeView? = null
+    private var container: FrameLayout? = null
+    private var manualMode: ScarletImeView.Mode = ScarletImeView.Mode.SHELL
 
     override fun onCreateInputView(): View {
+        val wrap = FrameLayout(this).apply {
+            setBackgroundColor(ScarletPalette.BLACK)
+        }
+
         val view = ScarletImeView(this, object : ScarletImeView.KeyListener {
             override fun onText(text: String) {
                 currentInputConnection?.commitText(text, 1)
             }
 
             override fun onBackspace() {
-                currentInputConnection?.deleteSurroundingText(1, 0)
+                val ic = currentInputConnection ?: return
+                val selected = ic.getSelectedText(0)
+                if (!selected.isNullOrEmpty()) {
+                    ic.commitText("", 1)
+                } else {
+                    ic.deleteSurroundingText(1, 0)
+                }
             }
 
             override fun onEnter() {
                 val ic = currentInputConnection ?: return
-                val action = currentInputEditorInfo?.imeOptions ?: 0
-                val actionId = action and EditorInfo.IME_MASK_ACTION
-                if (actionId == EditorInfo.IME_ACTION_GO ||
-                    actionId == EditorInfo.IME_ACTION_SEARCH ||
-                    actionId == EditorInfo.IME_ACTION_SEND ||
-                    actionId == EditorInfo.IME_ACTION_DONE
+                val imeOpts = currentInputEditorInfo?.imeOptions ?: 0
+                val noEnterAction = (imeOpts and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
+                val actionId = imeOpts and EditorInfo.IME_MASK_ACTION
+                if (!noEnterAction && (
+                        actionId == EditorInfo.IME_ACTION_GO ||
+                            actionId == EditorInfo.IME_ACTION_SEARCH ||
+                            actionId == EditorInfo.IME_ACTION_SEND ||
+                            actionId == EditorInfo.IME_ACTION_DONE ||
+                            actionId == EditorInfo.IME_ACTION_NEXT
+                        )
                 ) {
                     ic.performEditorAction(actionId)
                 } else {
-                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                    sendKey(ic, KeyEvent.KEYCODE_ENTER)
                 }
             }
 
@@ -49,42 +74,89 @@ class ScarletImeService : InputMethodService() {
                     "DOWN" -> sendKey(ic, KeyEvent.KEYCODE_DPAD_DOWN)
                     "LEFT" -> sendKey(ic, KeyEvent.KEYCODE_DPAD_LEFT)
                     "RIGHT" -> sendKey(ic, KeyEvent.KEYCODE_DPAD_RIGHT)
-                    else -> if (code.startsWith("CTRL+") && code.length == 6) {
-                        val key = KeyEvent.keyCodeFromString("KEYCODE_" + code[5].uppercaseChar())
-                        if (key != KeyEvent.KEYCODE_UNKNOWN) {
-                            ic.sendKeyEvent(
-                                KeyEvent(0, 0, KeyEvent.ACTION_DOWN, key, 0, KeyEvent.META_CTRL_ON)
-                            )
-                            ic.sendKeyEvent(
-                                KeyEvent(0, 0, KeyEvent.ACTION_UP, key, 0, KeyEvent.META_CTRL_ON)
-                            )
+                    "KB_CYCLE" -> {
+                        manualMode = if (manualMode == ScarletImeView.Mode.SHELL) {
+                            ScarletImeView.Mode.CODE
+                        } else {
+                            ScarletImeView.Mode.SHELL
                         }
+                        imeView?.mode = manualMode
+                    }
+                    else -> if (code.startsWith("CTRL+") && code.length == 6) {
+                        sendCtrlCombo(ic, code[5])
                     }
                 }
             }
 
-            private fun sendKey(ic: android.view.inputmethod.InputConnection, keyCode: Int) {
+            private fun sendKey(ic: InputConnection, keyCode: Int) {
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
             }
-        })
-        view.layoutParams = ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ScarletPalette.dp(this, 270f)
-        )
-        view.mode = ScarletImeView.Mode.SHELL
+
+            private fun sendCtrlCombo(ic: InputConnection, ch: Char) {
+                val keyCode = when (ch) {
+                    '[' -> KeyEvent.KEYCODE_LEFT_BRACKET
+                    ']' -> KeyEvent.KEYCODE_RIGHT_BRACKET
+                    '\\' -> KeyEvent.KEYCODE_BACKSLASH
+                    '/' -> KeyEvent.KEYCODE_SLASH
+                    '-' -> KeyEvent.KEYCODE_MINUS
+                    else -> KeyEvent.keyCodeFromString("KEYCODE_" + ch.uppercaseChar())
+                }
+                if (keyCode != KeyEvent.KEYCODE_UNKNOWN) {
+                    ic.sendKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, keyCode, 0, KeyEvent.META_CTRL_ON))
+                    ic.sendKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_UP, keyCode, 0, KeyEvent.META_CTRL_ON))
+                }
+            }
+        }).apply {
+            mode = manualMode
+            showModeCycleKey = true
+        }
+
+        val kbHeight = ScarletPalette.recommendedKeyboardHeightPx(this)
+        wrap.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, kbHeight))
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            wrap.setOnApplyWindowInsetsListener { v, insets ->
+                val nav = insets.getInsets(WindowInsets.Type.navigationBars())
+                v.setPadding(nav.left, 0, nav.right, nav.bottom)
+                WindowInsets.CONSUMED
+            }
+        }
+
         imeView = view
-        return view
+        container = wrap
+        return wrap
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        val view = imeView ?: return
         val inputType = info?.inputType ?: 0
-        val isPassword = (inputType and EditorInfo.TYPE_MASK_VARIATION) in setOf(
-            EditorInfo.TYPE_TEXT_VARIATION_PASSWORD,
-            EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
-            EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD
-        )
-        imeView?.mode = if (isPassword) ScarletImeView.Mode.LOCK else ScarletImeView.Mode.SHELL
+        val variation = inputType and EditorInfo.TYPE_MASK_VARIATION
+        val isPassword = variation == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD ||
+            variation == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+            variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD
+        val noPersonalized = ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+
+        view.mode = if (isPassword || noPersonalized) ScarletImeView.Mode.LOCK else manualMode
+
+        val imeOpts = info?.imeOptions ?: 0
+        val noEnterAction = (imeOpts and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
+        val actionId = imeOpts and EditorInfo.IME_MASK_ACTION
+        view.enterLabelOverride = if (noEnterAction) null else when (actionId) {
+            EditorInfo.IME_ACTION_GO -> "GO"
+            EditorInfo.IME_ACTION_SEARCH -> "SRCH"
+            EditorInfo.IME_ACTION_SEND -> "SEND"
+            EditorInfo.IME_ACTION_DONE -> "DONE"
+            EditorInfo.IME_ACTION_NEXT -> "NEXT"
+            else -> null
+        }
     }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        imeView?.resetTransientModifiers()
+        super.onFinishInputView(finishingInput)
+    }
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
 }

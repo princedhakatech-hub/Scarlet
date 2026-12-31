@@ -11,7 +11,7 @@ import java.io.File
 import java.io.FileNotFoundException
 
 /**
- * Zero-dependency ContentProvider that strictly serves ONLY
+ * Zero-dependency read-only ContentProvider that strictly serves ONLY
  * `cacheDir/updates/scarlet-update.apk` to Android's PackageInstaller.
  */
 class ScarletApkProvider : ContentProvider() {
@@ -37,8 +37,8 @@ class ScarletApkProvider : ContentProvider() {
         if (!canonicalFile.startsWith("$canonicalDir${File.separator}")) {
             throw SecurityException("Path traversal blocked")
         }
-        if (!file.exists() || !file.isFile) {
-            throw FileNotFoundException("Update APK not found")
+        if (!file.exists() || !file.isFile || file.length() <= 0L) {
+            throw FileNotFoundException("Update APK missing or empty")
         }
         return file
     }
@@ -71,7 +71,7 @@ class ScarletApkProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") {
-            throw SecurityException("Read-only provider")
+            throw SecurityException("Read-only provider (rejected mode=$mode)")
         }
         val file = resolveApkFile(uri)
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)

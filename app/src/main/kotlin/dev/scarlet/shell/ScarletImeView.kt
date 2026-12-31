@@ -4,14 +4,28 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
+import android.util.SparseIntArray
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Custom mechanical OLED-black & blood-red Hacker Keyboard (Scarlet IME).
- * Reused BOTH embedded inside Scarlet (so the mockup aesthetic works immediately out of the box)
+ * Reused BOTH embedded inside Scarlet (instant mockup fidelity out of the box)
  * and inside ScarletImeService (system-wide across Termux & other apps).
+ *
+ * Plan 1 upgrades:
+ * - Zero dead `-`/`SPACE`/`CTRL`/`TAB` keys in LOCK mode (clean CLR, SHFT, CAPS, DEL)
+ * - Fixed `sideInset` bug (indents ONLY `asdfghjkl`, never 9-key SHELL/CODE utility rows)
+ * - Multi-touch pointerId tracking for fast rolling two-thumb typing
+ * - Hold-to-repeat on BKSP/DEL & arrow keys (`←`, `→`, `↑`, `↓`)
+ * - Double-tap SHFT for CAPS lock + true-case legends in LOCK mode
+ * - Horizontal spacebar trackpad cursor scrubbing in SHELL/CODE modes (disabled in LOCK)
+ * - Integer-snapped crisp 1px borders + zero-allocation `onDraw()`
  */
 class ScarletImeView(
     context: Context,
@@ -24,18 +38,56 @@ class ScarletImeView(
         fun onText(text: String)
         fun onBackspace()
         fun onEnter()
-        fun onSpecial(code: String) // "ESC", "TAB", "CTRL", "LEFT", "RIGHT", "UP", "DOWN"
+        fun onSpecial(code: String) // "ESC", "TAB", "LEFT", "RIGHT", "UP", "DOWN", "CTRL+x", "KB_CYCLE", "HIDE"
     }
+
+    private data class KeySpec(
+        val label: String,
+        val output: String,
+        val weight: Float
+    )
+
+    private data class RowSpec(
+        val weightY: Float,
+        val items: List<KeySpec>,
+        val insetHomeRow: Boolean = false
+    )
 
     private data class KeyCap(
         val label: String,
         val output: String,
         val rect: RectF,
-        val isAccent: Boolean = false,
-        val isSpecial: Boolean = false
+        val textSize: Float,
+        val baselineY: Float,
+        val isAccent: Boolean,
+        val isSpecial: Boolean,
+        val isLit: Boolean
     )
 
     var mode: Mode = Mode.SHELL
+        set(value) {
+            if (field == value) return
+            field = value
+            symPage = 0
+            shifted = false
+            capsLock = false
+            ctrlArmed = false
+            stopRepeat()
+            rebuildKeys()
+            invalidate()
+        }
+
+    /** Dynamic Enter keycap label (used by ScarletImeService for GO/SRCH/SEND/DONE/NEXT). */
+    var enterLabelOverride: String? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            rebuildKeys()
+            invalidate()
+        }
+
+    /** Shows optional keyboard-cycle hint on system-wide IME. */
+    var showModeCycleKey: Boolean = false
         set(value) {
             field = value
             rebuildKeys()
@@ -43,24 +95,79 @@ class ScarletImeView(
         }
 
     private var shifted = false
+    private var capsLock = false
     private var ctrlArmed = false
-    private var symLayer = false
+    private var symPage = 0 // 0 = ABC, 1 = SYM1, 2 = SYM2
+    private var lastShiftTapMs = 0L
+
     private val keys = mutableListOf<KeyCap>()
-    private var activeKeyIndex = -1
+    private val pointerKeys = SparseIntArray()
+    private val handler = Handler(Looper.getMainLooper())
+    private var repeatKeyOutput: String? = null
+    private var repeatPointerId = -1
+    private val repeatRunnable = object : Runnable {
+        override fun run() {
+            val out = repeatKeyOutput ?: return
+            when (out) {
+                "BKSP" -> listener.onBackspace()
+                "SPECIAL:LEFT" -> listener.onSpecial("LEFT")
+                "SPECIAL:RIGHT" -> listener.onSpecial("RIGHT")
+                "SPECIAL:UP" -> listener.onSpecial("UP")
+                "SPECIAL:DOWN" -> listener.onSpecial("DOWN")
+                else -> return
+            }
+            val interval = if (out == "BKSP") 50L else 75L
+            handler.postDelayed(this, interval)
+        }
+    }
+
+    // Spacebar trackpad drag state (SHELL / CODE modes only)
+    private var spaceScrubPointerId = -1
+    private var spaceScrubLastX = 0f
+    private var spaceScrubMoved = false
+    private val scrubStepPx = ScarletPalette.dpF(context, 12f).coerceAtLeast(18f)
+    private val touchSlopPx = ScarletPalette.dpF(context, 6f)
+
+    // Precomputed drawing assets (zero allocation in onDraw)
+    private val cornerPx = ScarletPalette.dpF(context, 2f)
+    private val baseTextSizePx = ScarletPalette.dpF(context, 14f)
+    private val smallTextSizePx = ScarletPalette.dpF(context, 10.2f)
+    private val tinyTextSizePx = ScarletPalette.dpF(context, 9.2f)
 
     private val bgPaint = Paint().apply { color = ScarletPalette.BLACK }
     private val topRulePaint = Paint().apply {
         color = ScarletPalette.BORDER_DIM
-        strokeWidth = 2f
+        strokeWidth = ScarletPalette.dpMin1(context, 1f).toFloat()
     }
-    private val keyFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val keyBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val keyFillPaint = Paint().apply { style = Paint.Style.FILL }
+    private val keyBorderPaint = Paint().apply {
         style = Paint.Style.STROKE
-        strokeWidth = ScarletPalette.dp(context, 1f).toFloat()
+        strokeWidth = ScarletPalette.dpMin1(context, 1f).toFloat()
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = ScarletPalette.MONO_BOLD
         textAlign = Paint.Align.CENTER
+    }
+    private val metricProbe = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = ScarletPalette.MONO_BOLD
+    }
+
+    fun resetTransientModifiers() {
+        stopRepeat()
+        pointerKeys.clear()
+        spaceScrubPointerId = -1
+        spaceScrubMoved = false
+        shifted = false
+        capsLock = false
+        ctrlArmed = false
+        symPage = 0
+        rebuildKeys()
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopRepeat()
+        super.onDetachedFromWindow()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -68,94 +175,115 @@ class ScarletImeView(
         rebuildKeys()
     }
 
-    private fun rowsForCurrentState(): List<Pair<Float, List<Triple<String, String, Float>>>> {
-        val utilRow: List<Triple<String, String, Float>> = when (mode) {
+    private fun isUpper(): Boolean = shifted || capsLock
+
+    private fun letterSpec(ch: Char): KeySpec {
+        val out = if (isUpper()) ch.uppercaseChar().toString() else ch.toString()
+        // In LOCK mode show true case on keycaps to eliminate shift mistakes!
+        val lbl = if (mode == Mode.LOCK) out else ch.uppercaseChar().toString()
+        return KeySpec(lbl, out, 1f)
+    }
+
+    private fun rowsForCurrentState(): List<RowSpec> {
+        val shiftLabel = when {
+            capsLock -> "CAP*"
+            shifted -> "SHF*"
+            else -> "SHFT"
+        }
+
+        val utilRow = when (mode) {
             Mode.LOCK -> listOf(
-                Triple("ESC", "SPECIAL:ESC", 1f),
-                Triple("TAB", "SPECIAL:TAB", 1f),
-                Triple("CTRL", "SPECIAL:CTRL", 1f),
-                Triple("-", "-", 1f),
-                Triple(if (shifted) "SHF*" else "SHFT", "SHIFT", 1f),
-                Triple("DEL", "BKSP", 1f)
+                KeySpec("CLR", "SPECIAL:ESC", 1.35f),
+                KeySpec(shiftLabel, "SHIFT", 1.35f),
+                KeySpec(if (capsLock) "CAPS*" else "CAPS", "CAPS", 1.35f),
+                KeySpec("DEL", "BKSP", 1.35f)
             )
             Mode.SHELL -> listOf(
-                Triple("ESC", "SPECIAL:ESC", 1.15f),
-                Triple("TAB", "SPECIAL:TAB", 1.15f),
-                Triple(if (ctrlArmed) "CTL*" else "CTRL", "SPECIAL:CTRL", 1.25f),
-                Triple("|", "|", 0.85f),
-                Triple("/", "/", 0.85f),
-                Triple(">", ">", 0.85f),
-                Triple("~", "~", 0.85f),
-                Triple("↑", "SPECIAL:UP", 0.85f),
-                Triple("↓", "SPECIAL:DOWN", 0.85f)
+                KeySpec(if (showModeCycleKey) "KB" else "ESC", if (showModeCycleKey) "SPECIAL:KB_CYCLE" else "SPECIAL:ESC", 1.05f),
+                KeySpec("TAB", "SPECIAL:TAB", 1.05f),
+                KeySpec(if (ctrlArmed) "CTL*" else "CTRL", "SPECIAL:CTRL", 1.15f),
+                KeySpec("|", "|", 0.85f),
+                KeySpec("/", "/", 0.85f),
+                KeySpec(">", ">", 0.85f),
+                KeySpec("←", "SPECIAL:LEFT", 0.90f),
+                KeySpec("→", "SPECIAL:RIGHT", 0.90f),
+                KeySpec("↑", "SPECIAL:UP", 0.90f),
+                KeySpec("↓", "SPECIAL:DOWN", 0.90f)
             )
             Mode.CODE -> listOf(
-                Triple("ESC", "SPECIAL:ESC", 1.15f),
-                Triple("TAB", "SPECIAL:TAB", 1.15f),
-                Triple(if (ctrlArmed) "CTL*" else "CTRL", "SPECIAL:CTRL", 1.25f),
-                Triple("{", "{", 0.85f),
-                Triple("}", "}", 0.85f),
-                Triple("[", "[", 0.85f),
-                Triple("]", "]", 0.85f),
-                Triple(";", ";", 0.85f),
-                Triple("=", "=", 0.85f)
+                KeySpec(if (showModeCycleKey) "KB" else "ESC", if (showModeCycleKey) "SPECIAL:KB_CYCLE" else "SPECIAL:ESC", 1.05f),
+                KeySpec("TAB", "SPECIAL:TAB", 1.05f),
+                KeySpec(if (ctrlArmed) "CTL*" else "CTRL", "SPECIAL:CTRL", 1.15f),
+                KeySpec("{", "{", 0.82f),
+                KeySpec("}", "}", 0.82f),
+                KeySpec("[", "[", 0.82f),
+                KeySpec("]", "]", 0.82f),
+                KeySpec("←", "SPECIAL:LEFT", 0.86f),
+                KeySpec("→", "SPECIAL:RIGHT", 0.86f),
+                KeySpec("=", "=", 0.82f)
             )
         }
 
-        val numRow = "1234567890".map { ch -> Triple(ch.toString(), ch.toString(), 1f) }
+        val numRow = "1234567890".map { ch -> KeySpec(ch.toString(), ch.toString(), 1f) }
 
-        val r1 = if (symLayer) {
-            listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")").map { Triple(it, it, 1f) }
-        } else {
-            "qwertyuiop".map { ch ->
-                val s = if (shifted) ch.uppercaseChar().toString() else ch.toString()
-                Triple(ch.uppercaseChar().toString(), s, 1f)
-            }
+        val r1 = when (symPage) {
+            1 -> listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")").map { KeySpec(it, it, 1f) }
+            2 -> listOf("`", "~", "\\", "|", "<", ">", "+", "-", "_", "=").map { KeySpec(it, it, 1f) }
+            else -> "qwertyuiop".map { letterSpec(it) }
         }
 
-        val r2 = if (symLayer) {
-            listOf("-", "_", "=", "+", "[", "]", "{", "}", "\\", "/").map { Triple(it, it, 1f) }
-        } else {
-            "asdfghjkl".map { ch ->
-                val s = if (shifted) ch.uppercaseChar().toString() else ch.toString()
-                Triple(ch.uppercaseChar().toString(), s, 1f)
-            }
+        val r2 = when (symPage) {
+            1 -> listOf("-", "_", "=", "+", "[", "]", "{", "}", "\\", "/").map { KeySpec(it, it, 1f) }
+            2 -> listOf(";", ":", "'", "\"", "?", "!", ",", ".", "/", "*").map { KeySpec(it, it, 1f) }
+            else -> "asdfghjkl".map { letterSpec(it) }
         }
 
-        val r3Center = if (symLayer) {
-            listOf(":", ";", "'", "\"", "<", ">", "?").map { Triple(it, it, 1f) }
-        } else {
-            "zxcvbnm".map { ch ->
-                val s = if (shifted) ch.uppercaseChar().toString() else ch.toString()
-                Triple(ch.uppercaseChar().toString(), s, 1f)
-            }
+        val r3Center = when (symPage) {
+            1 -> listOf(":", ";", "'", "\"", "<", ">", "?").map { KeySpec(it, it, 1f) }
+            2 -> listOf("(", ")", "{", "}", "[", "]", "&").map { KeySpec(it, it, 1f) }
+            else -> "zxcvbnm".map { letterSpec(it) }
         }
-        val r3 = listOf(Triple(if (shifted) "SHF*" else "SHFT", "SHIFT", 1.45f)) +
+
+        val r3 = listOf(KeySpec(shiftLabel, "SHIFT", 1.48f)) +
             r3Center +
-            listOf(Triple("BKSP", "BKSP", 1.45f))
+            listOf(KeySpec("BKSP", "BKSP", 1.48f))
+
+        val enterText = enterLabelOverride ?: when (mode) {
+            Mode.LOCK -> "UNLK"
+            Mode.CODE -> "EXEC"
+            Mode.SHELL -> "RET"
+        }
 
         val r4 = if (mode == Mode.LOCK) {
+            // No SPACE or '-' trap on Lock Screen! Clean focused action bar.
             listOf(
-                Triple("SPACE", " ", 4.2f),
-                Triple("ENTER", "ENTER", 1.8f)
+                KeySpec("ESC / CLR", "SPECIAL:ESC", 2.2f),
+                KeySpec("DEL", "BKSP", 1.6f),
+                KeySpec(enterText, "ENTER", 2.2f)
             )
         } else {
+            val symLbl = when (symPage) {
+                1 -> "SY2"
+                2 -> "ABC"
+                else -> "SYM"
+            }
             listOf(
-                Triple(if (symLayer) "ABC" else "SYM", "SYM", 1.25f),
-                Triple(",", ",", 0.9f),
-                Triple("[____]", " ", 3.7f),
-                Triple(".", ".", 0.9f),
-                Triple(if (mode == Mode.CODE) "EXEC" else "RET", "ENTER", 1.6f)
+                KeySpec(symLbl, "SYM", 1.25f),
+                KeySpec(",", ",", 0.88f),
+                KeySpec("[____]", " ", 3.72f),
+                KeySpec(".", ".", 0.88f),
+                KeySpec(enterText, "ENTER", 1.62f)
             )
         }
 
+        val insetHome = symPage == 0 // Only true `asdfghjkl` row gets staggered inset!
         return listOf(
-            0.88f to utilRow,
-            0.94f to numRow,
-            1.02f to r1,
-            1.02f to r2,
-            1.02f to r3,
-            1.05f to r4
+            RowSpec(0.88f, utilRow, insetHomeRow = false),
+            RowSpec(0.94f, numRow, insetHomeRow = false),
+            RowSpec(1.02f, r1, insetHomeRow = false),
+            RowSpec(1.02f, r2, insetHomeRow = insetHome),
+            RowSpec(1.02f, r3, insetHomeRow = false),
+            RowSpec(1.05f, r4, insetHomeRow = false)
         )
     }
 
@@ -165,102 +293,203 @@ class ScarletImeView(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val padX = ScarletPalette.dp(context, 4f).toFloat()
-        val padTop = ScarletPalette.dp(context, 6f).toFloat()
-        val padBottom = ScarletPalette.dp(context, 6f).toFloat()
-        val gapX = ScarletPalette.dp(context, 3.5f).toFloat()
-        val gapY = ScarletPalette.dp(context, 4.5f).toFloat()
+        val padX = ScarletPalette.dpF(context, 4f)
+        val padTop = ScarletPalette.dpF(context, 6f)
+        val padBottom = ScarletPalette.dpF(context, 6f)
+        val gapX = ScarletPalette.dpF(context, 3.5f)
+        val gapY = ScarletPalette.dpF(context, 4.5f)
 
         val rows = rowsForCurrentState()
-        val totalWeightY = rows.sumOf { it.first.toDouble() }.toFloat()
+        val totalWeightY = rows.sumOf { it.weightY.toDouble() }.toFloat()
         val availH = h - padTop - padBottom - gapY * (rows.size - 1)
 
         var y = padTop
-        for ((rowWeight, items) in rows) {
-            val rowH = availH * (rowWeight / totalWeightY)
-            val totalWeightX = items.sumOf { it.third.toDouble() }.toFloat()
-            val sideInset = if (items.size == 9) (w * 0.045f) else 0f
-            val availW = w - padX * 2f - sideInset * 2f - gapX * (items.size - 1)
+        for (row in rows) {
+            val rowH = availH * (row.weightY / totalWeightY)
+            val totalWeightX = row.items.sumOf { it.weight.toDouble() }.toFloat()
+            val sideInset = if (row.insetHomeRow) (w * 0.045f) else 0f
+            val availW = w - padX * 2f - sideInset * 2f - gapX * (row.items.size - 1)
 
             var x = padX + sideInset
-            for ((label, output, weight) in items) {
-                val kw = availW * (weight / totalWeightX)
-                val rect = RectF(x, y, x + kw, y + rowH)
-                val isAccent = output == "ENTER"
-                val isSpecial = output.startsWith("SPECIAL:") || output == "SHIFT" ||
-                    output == "BKSP" || output == "SYM"
-                keys.add(KeyCap(label, output, rect, isAccent = isAccent, isSpecial = isSpecial))
+            for (spec in row.items) {
+                val kw = availW * (spec.weight / totalWeightX)
+                // Integer pixel snapping keeps 1px OLED borders razor sharp!
+                val l = x.roundToInt().toFloat()
+                val t = y.roundToInt().toFloat()
+                val r = (x + kw).roundToInt().toFloat()
+                val b = (y + rowH).roundToInt().toFloat()
+                val rect = RectF(l, t, r, b)
+
+                val isAccent = spec.output == "ENTER"
+                val isSpecial = spec.output.startsWith("SPECIAL:") ||
+                    spec.output == "SHIFT" || spec.output == "CAPS" ||
+                    spec.output == "BKSP" || spec.output == "SYM"
+                val isLit = (spec.output == "SHIFT" && isUpper()) ||
+                    (spec.output == "CAPS" && capsLock) ||
+                    (spec.output == "SPECIAL:CTRL" && ctrlArmed) ||
+                    (spec.output == "SYM" && symPage != 0)
+
+                val ts = when {
+                    spec.label.length >= 6 && spec.label != "[____]" -> tinyTextSizePx
+                    spec.label.length > 2 && spec.label != "[____]" -> smallTextSizePx
+                    else -> baseTextSizePx
+                }
+                metricProbe.textSize = ts
+                val baseline = rect.centerY() - (metricProbe.descent() + metricProbe.ascent()) / 2f
+
+                keys.add(KeyCap(spec.label, spec.output, rect, ts, baseline, isAccent, isSpecial, isLit))
                 x += kw + gapX
             }
             y += rowH + gapY
         }
     }
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-        canvas.drawLine(0f, 1f, width.toFloat(), 1f, topRulePaint)
+    private fun isKeyPressed(index: Int): Boolean {
+        for (i in 0 until pointerKeys.size()) {
+            if (pointerKeys.valueAt(i) == index) return true
+        }
+        return false
+    }
 
-        val corner = ScarletPalette.dp(context, 2f).toFloat()
-        val baseTextSize = ScarletPalette.dp(context, 14f).toFloat()
-        val smallTextSize = ScarletPalette.dp(context, 10.5f).toFloat()
+    private fun findKeyAt(x: Float, y: Float, slop: Float = 0f): Int {
+        for (i in keys.indices) {
+            val r = keys[i].rect
+            if (x >= r.left - slop && x <= r.right + slop &&
+                y >= r.top - slop && y <= r.bottom + slop
+            ) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        canvas.drawLine(0f, 0.5f, width.toFloat(), 0.5f, topRulePaint)
 
         for (i in keys.indices) {
             val k = keys[i]
-            val pressed = i == activeKeyIndex
+            val pressed = isKeyPressed(i)
 
             keyFillPaint.color = when {
                 k.isAccent && pressed -> ScarletPalette.SCARLET_BRIGHT
-                k.isAccent -> 0xFF3A060B.toInt()
+                k.isAccent -> ScarletPalette.KEY_ACCENT_BG
                 pressed -> ScarletPalette.KEY_PRESSED
+                k.isLit -> 0xFF210407.toInt()
                 else -> ScarletPalette.KEY_BG
             }
             keyBorderPaint.color = when {
-                k.isAccent -> ScarletPalette.CRIMSON
+                k.isAccent -> if (pressed) ScarletPalette.TEXT_MAIN else ScarletPalette.CRIMSON
                 pressed -> ScarletPalette.SCARLET_BRIGHT
-                k.isSpecial && ((k.output == "SHIFT" && shifted) || (k.output == "SPECIAL:CTRL" && ctrlArmed)) ->
-                    ScarletPalette.SCARLET_BRIGHT
+                k.isLit -> ScarletPalette.SCARLET_BRIGHT
                 else -> ScarletPalette.BORDER_KEY
             }
-            canvas.drawRoundRect(k.rect, corner, corner, keyFillPaint)
-            canvas.drawRoundRect(k.rect, corner, corner, keyBorderPaint)
+            canvas.drawRoundRect(k.rect, cornerPx, cornerPx, keyFillPaint)
+            canvas.drawRoundRect(k.rect, cornerPx, cornerPx, keyBorderPaint)
 
             textPaint.color = when {
-                k.isAccent -> ScarletPalette.TEXT_MAIN
-                pressed -> ScarletPalette.TEXT_MAIN
-                k.label.length > 1 && k.label != "[____]" -> ScarletPalette.TEXT_OK
+                k.isAccent || pressed || k.isLit -> ScarletPalette.TEXT_MAIN
+                k.isSpecial && k.label != "[____]" -> ScarletPalette.TEXT_OK
                 else -> ScarletPalette.SCARLET_BRIGHT
             }
-            textPaint.textSize = if (k.label.length > 2) smallTextSize else baseTextSize
-            val cy = k.rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
-            canvas.drawText(k.label, k.rect.centerX(), cy, textPaint)
+            textPaint.textSize = k.textSize
+            canvas.drawText(k.label, k.rect.centerX(), k.baselineY, textPaint)
         }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val actionIndex = event.actionIndex
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                val idx = keys.indexOfFirst { it.rect.contains(event.x, event.y) }
-                if (idx != activeKeyIndex) {
-                    activeKeyIndex = idx
-                    if (event.actionMasked == MotionEvent.ACTION_DOWN && idx >= 0) {
-                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val pid = event.getPointerId(actionIndex)
+                val x = event.getX(actionIndex)
+                val y = event.getY(actionIndex)
+                val idx = findKeyAt(x, y)
+                if (idx >= 0) {
+                    pointerKeys.put(pid, idx)
+                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    val out = keys[idx].output
+                    if (out == " " && mode != Mode.LOCK) {
+                        spaceScrubPointerId = pid
+                        spaceScrubLastX = x
+                        spaceScrubMoved = false
+                    } else if (isRepeatable(out)) {
+                        startRepeat(pid, out)
                     }
                     invalidate()
                 }
                 return true
             }
-            MotionEvent.ACTION_UP -> {
-                val idx = activeKeyIndex
-                activeKeyIndex = -1
+
+            MotionEvent.ACTION_MOVE -> {
+                var dirty = false
+                for (p in 0 until event.pointerCount) {
+                    val pid = event.getPointerId(p)
+                    val x = event.getX(p)
+                    val y = event.getY(p)
+
+                    // Spacebar trackpad drag (SHELL / CODE only)
+                    if (pid == spaceScrubPointerId && mode != Mode.LOCK) {
+                        val dx = x - spaceScrubLastX
+                        if (abs(dx) >= scrubStepPx) {
+                            spaceScrubMoved = true
+                            val steps = (dx / scrubStepPx).toInt()
+                            spaceScrubLastX += steps * scrubStepPx
+                            val dir = if (steps > 0) "RIGHT" else "LEFT"
+                            repeat(abs(steps)) { listener.onSpecial(dir) }
+                        }
+                        continue
+                    }
+
+                    val oldIdx = pointerKeys.get(pid, -1)
+                    val newIdx = if (oldIdx in keys.indices) {
+                        // Slop forgiveness: stay latched on current key if thumb slides slightly
+                        val r = keys[oldIdx].rect
+                        if (x >= r.left - touchSlopPx && x <= r.right + touchSlopPx &&
+                            y >= r.top - touchSlopPx && y <= r.bottom + touchSlopPx
+                        ) oldIdx else findKeyAt(x, y)
+                    } else {
+                        findKeyAt(x, y)
+                    }
+
+                    if (newIdx != oldIdx) {
+                        if (pid == repeatPointerId) stopRepeat()
+                        if (newIdx >= 0) pointerKeys.put(pid, newIdx) else pointerKeys.delete(pid)
+                        dirty = true
+                    }
+                }
+                if (dirty) invalidate()
+                return true
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val pid = event.getPointerId(actionIndex)
+                val idx = pointerKeys.get(pid, -1)
+                pointerKeys.delete(pid)
+
+                val wasSpaceScrub = pid == spaceScrubPointerId
+                val scrubDidMove = spaceScrubMoved
+                if (wasSpaceScrub) {
+                    spaceScrubPointerId = -1
+                    spaceScrubMoved = false
+                }
+                if (pid == repeatPointerId) stopRepeat()
+
                 if (idx in keys.indices) {
-                    dispatchKey(keys[idx])
+                    val key = keys[idx]
+                    if (!(wasSpaceScrub && scrubDidMove)) {
+                        dispatchKey(key)
+                    }
                 }
                 invalidate()
                 return true
             }
+
             MotionEvent.ACTION_CANCEL -> {
-                activeKeyIndex = -1
+                stopRepeat()
+                pointerKeys.clear()
+                spaceScrubPointerId = -1
+                spaceScrubMoved = false
                 invalidate()
                 return true
             }
@@ -268,14 +497,47 @@ class ScarletImeView(
         return super.onTouchEvent(event)
     }
 
+    private fun isRepeatable(output: String): Boolean =
+        output == "BKSP" || output == "SPECIAL:LEFT" || output == "SPECIAL:RIGHT" ||
+            output == "SPECIAL:UP" || output == "SPECIAL:DOWN"
+
+    private fun startRepeat(pid: Int, output: String) {
+        stopRepeat()
+        repeatPointerId = pid
+        repeatKeyOutput = output
+        val delay = if (output == "BKSP") 380L else 400L
+        handler.postDelayed(repeatRunnable, delay)
+    }
+
+    private fun stopRepeat() {
+        repeatKeyOutput = null
+        repeatPointerId = -1
+        handler.removeCallbacks(repeatRunnable)
+    }
+
     private fun dispatchKey(k: KeyCap) {
         when {
             k.output == "SHIFT" -> {
-                shifted = !shifted
+                val now = System.currentTimeMillis()
+                if (capsLock) {
+                    capsLock = false
+                    shifted = false
+                } else if (shifted && now - lastShiftTapMs < 360L) {
+                    capsLock = true
+                    shifted = false
+                } else {
+                    shifted = !shifted
+                }
+                lastShiftTapMs = now
+                rebuildKeys()
+            }
+            k.output == "CAPS" -> {
+                capsLock = !capsLock
+                shifted = false
                 rebuildKeys()
             }
             k.output == "SYM" -> {
-                symLayer = !symLayer
+                symPage = (symPage + 1) % 3
                 rebuildKeys()
             }
             k.output == "BKSP" -> listener.onBackspace()
@@ -283,6 +545,13 @@ class ScarletImeView(
             k.output == "SPECIAL:CTRL" -> {
                 ctrlArmed = !ctrlArmed
                 rebuildKeys()
+            }
+            k.output == "SPECIAL:ESC" -> {
+                if (ctrlArmed) {
+                    ctrlArmed = false
+                    rebuildKeys()
+                }
+                listener.onSpecial("ESC")
             }
             k.output.startsWith("SPECIAL:") -> listener.onSpecial(k.output.removePrefix("SPECIAL:"))
             else -> {
@@ -293,8 +562,7 @@ class ScarletImeView(
                     listener.onSpecial("CTRL+$ch")
                 } else {
                     listener.onText(k.output)
-                    // In LOCK mode keep shift manual? Actually auto-lower after 1 char feels natural
-                    if (shifted && k.output.length == 1 && k.output[0].isLetter()) {
+                    if (shifted && !capsLock && k.output.length == 1 && k.output[0].isLetter()) {
                         shifted = false
                         rebuildKeys()
                     }

@@ -1,7 +1,7 @@
-# SCARLET v0.0.1
+# SCARLET v0.0.2
 
-- Pure OLED black & blood-red command-shell Android launcher powered by native **Blood 0.0.28** (`libscarlet_core.so`, `arm64-v8a`)
-- Strict anti-doomscroll lock screen with random long-string challenge, live progress bar, no paste/autocorrect, and emergency left **PHONE** / right **CAM** icons
-- Built-in **Scarlet Hacker Keyboard** (`LOCK`, `SHELL`, and `CODE` rows) — usable inside Scarlet and system-wide via `ime setup`
-- Fail-closed in-app GitHub Releases self-updater (`update` / `update check`) with SHA-256 and signing-cert verification
-- Unlocked `settings` command, hardware `torch on|off`, app indexer (`apps`, `open <app>`), `sysinfo`, and safe triple-tap launcher exit
+- Fixed Lock Screen `-`/`SPACE` mismatch trap, added scrollable challenge area, per-character color coding, error shake, smooth progress bar, adaptive `S>` icon, and pure black Android 12+ splash screen
+- Fixed Terminal scroll-snap on cursor blink by splitting scrollback from the active prompt, added mid-line `←`/`→` cursor editing, spacebar trackpad scrubbing, hold-to-repeat `BKSP`/arrows, multi-touch keyboard input, and 2-page symbol layers
+- Upgraded Blood `0.0.28` core to route all commands (`0..21`) case-insensitively with multi-space collapse, inline unit tests, hardened per-thread JNI bridge, and circuit-breaker fallback guard
+- Added live `1..6` app disambiguation, `torch` toggle with `TorchCallback`, `info <app>`, `diag`, `relock screen|5m|15m|30m|off` auto-relock, API 29+ quick panels, and live `TAB` app completion
+- Hardened in-app self-updater (`update check --fresh`, single-line `%` progress bar, strict `APK File SHA-256`, HTTPS host allowlist, rotated cert check, age-aware cache cleanup) and 16 KB ELF page alignment in CI
