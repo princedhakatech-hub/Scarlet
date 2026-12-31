@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var prefs: ScarletPrefs
     private lateinit var actions: SystemActions
     private lateinit var notes: ScarletNotes
+    private lateinit var scripts: ScarletScripts
     private lateinit var root: FrameLayout
     private lateinit var lockView: LockScreenView
     private lateinit var terminalView: TerminalView
@@ -33,6 +34,7 @@ class MainActivity : Activity() {
     private lateinit var onboardingView: ScarletOnboardingView
     private lateinit var dashboardView: ScarletDashboardView
     private lateinit var drawerView: ScarletDrawerView
+    private lateinit var qrView: ScarletQrOverlayView
 
     private val handler = Handler(Looper.getMainLooper())
     private val clockFmt = SimpleDateFormat("HH:mm", Locale.US)
@@ -41,8 +43,15 @@ class MainActivity : Activity() {
     private var historyCursor = -1
     private var pendingMatches: List<InstalledApp> = emptyList()
     private var pendingMode: String = "open"
+    private var pendingShareText: String? = null
     private val sessions = mutableListOf(TerminalView.SessionState())
     private var activeSessionIdx = 0
+
+    companion object {
+        private const val REQ_EXPORT_BACKUP = 401
+        private const val REQ_IMPORT_BACKUP = 402
+        private const val MAX_CHAIN_DEPTH = 8
+    }
 
     @Volatile private var updateRunning = false
     @Volatile private var destroyedFlag = false
@@ -93,6 +102,7 @@ class MainActivity : Activity() {
         ScarletPalette.applyTheme(prefs.themeId)
         actions = SystemActions(this)
         notes = ScarletNotes(this)
+        scripts = ScarletScripts(this)
         ScarletUpdater.cleanupUpdateCache(this, prefs)
         history = prefs.loadHistory()
         historyCursor = history.size
@@ -213,6 +223,11 @@ class MainActivity : Activity() {
             onDismiss = { drawerView.visibility = View.GONE }
         ).apply { visibility = View.GONE }
 
+        qrView = ScarletQrOverlayView(
+            context = this,
+            onClose = { closeOverlays() }
+        ).apply { visibility = View.GONE }
+
         val full = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         )
@@ -221,6 +236,7 @@ class MainActivity : Activity() {
         root.addView(editorView, full)
         root.addView(onboardingView, full)
         root.addView(dashboardView, full)
+        root.addView(qrView, full)
         root.addView(drawerView, full)
         root.addView(lockView, full)
 
@@ -254,6 +270,7 @@ class MainActivity : Activity() {
             if (!prefs.onboardingDone) showOnboarding()
         }
 
+        handleShareIntent(intent)
         refreshTelemetry()
         refreshHudBanner()
     }
@@ -280,7 +297,51 @@ class MainActivity : Activity() {
         } else {
             closeOverlays()
         }
+        handleShareIntent(intent)
         refreshTelemetry()
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
+        val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        intent.action = Intent.ACTION_MAIN
+        pendingShareText = shared
+        pendingMatches = emptyList()
+        pendingMode = "share"
+        terminalView.appendOutput(
+            "shared text: \"${shared.take(80)}\"\n" +
+                "  [1] save note   [2] qr   [3] copy   [4] open url   [5] cancel"
+        )
+        terminalView.setContextHint("share: pick [1-5] or ESC to cancel")
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        when (requestCode) {
+            REQ_EXPORT_BACKUP -> {
+                runCatching {
+                    val json = ScarletBackup.buildJson(prefs, notes, scripts)
+                    contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    terminalView.appendOutput("[ok] backup exported (${json.length}B — lock string excluded)")
+                }.onFailure { t ->
+                    terminalView.appendOutput("[err] export failed: ${t.message}")
+                }
+            }
+            REQ_IMPORT_BACKUP -> {
+                runCatching {
+                    val json = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: throw IllegalStateException("empty stream")
+                    val msg = ScarletBackup.restoreJson(json, prefs, notes, scripts)
+                    applyPreferences()
+                    terminalView.appendOutput(msg)
+                }.onFailure { t ->
+                    terminalView.appendOutput("[err] import failed: ${t.message}")
+                }
+            }
+        }
     }
 
     override fun onResume() {
@@ -349,7 +410,8 @@ class MainActivity : Activity() {
             configView.visibility == View.VISIBLE ||
             editorView.visibility == View.VISIBLE ||
             onboardingView.visibility == View.VISIBLE ||
-            dashboardView.visibility == View.VISIBLE
+            dashboardView.visibility == View.VISIBLE ||
+            qrView.visibility == View.VISIBLE
 
     private fun closeOverlays() {
         drawerView.visibility = View.GONE
@@ -357,6 +419,7 @@ class MainActivity : Activity() {
         editorView.visibility = View.GONE
         onboardingView.visibility = View.GONE
         dashboardView.visibility = View.GONE
+        qrView.visibility = View.GONE
         if (!prefs.isLocked) terminalView.visibility = View.VISIBLE
     }
 
@@ -521,8 +584,10 @@ class MainActivity : Activity() {
     }
 
     private fun clearPendingMatches() {
-        if (pendingMatches.isNotEmpty()) {
+        if (pendingMatches.isNotEmpty() || pendingShareText != null) {
             pendingMatches = emptyList()
+            pendingShareText = null
+            pendingMode = "open"
             terminalView.setContextHint(null)
         }
     }
@@ -552,17 +617,74 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun executeCommand(raw: String) {
+    private fun splitChain(raw: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (c == '"') {
+                inQuotes = !inQuotes
+                cur.append(c)
+            } else if (!inQuotes && c == '&' && i + 1 < raw.length && raw[i + 1] == '&') {
+                val part = cur.toString().trim()
+                if (part.isNotEmpty()) out.add(part)
+                cur.clear()
+                i++
+            } else {
+                cur.append(c)
+            }
+            i++
+        }
+        val tail = cur.toString().trim()
+        if (tail.isNotEmpty()) out.add(tail)
+        return out
+    }
+
+    private fun executeCommand(raw: String, depth: Int = 0) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return
-
-        terminalView.appendCommand(trimmed)
-        if (history.isEmpty() || history.last() != trimmed) {
-            history.add(trimmed)
-            if (history.size > 40) history.removeAt(0)
-            prefs.saveHistory(history)
+        if (depth >= MAX_CHAIN_DEPTH) {
+            terminalView.appendOutput("[err] max chain/alias depth ($MAX_CHAIN_DEPTH) reached")
+            return
         }
-        historyCursor = history.size
+
+        if (depth == 0) {
+            terminalView.appendCommand(trimmed)
+            if (history.isEmpty() || history.last() != trimmed) {
+                history.add(trimmed)
+                if (history.size > 40) history.removeAt(0)
+                prefs.saveHistory(history)
+            }
+            historyCursor = history.size
+        }
+
+        // Feature #3: `cmd1 && cmd2` chaining (respecting quoted strings)
+        val segments = splitChain(trimmed)
+        if (segments.size > 1) {
+            for (seg in segments.take(MAX_CHAIN_DEPTH)) {
+                executeCommand(seg, depth + 1)
+            }
+            if (segments.size > MAX_CHAIN_DEPTH) {
+                terminalView.appendOutput("[warn] truncated chain to $MAX_CHAIN_DEPTH steps")
+            }
+            return
+        }
+
+        // Expand saved aliases/macros safely (never recurse infinitely!)
+        val firstWord = trimmed.split(Regex("\\s+"), limit = 2)[0]
+        val restArgs = if (trimmed.length > firstWord.length) trimmed.substring(firstWord.length).trim() else ""
+        val aliasTarget = prefs.getAliases()[firstWord]
+        if (aliasTarget != null && !firstWord.equals("unalias", true)) {
+            executeCommand(if (restArgs.isEmpty()) aliasTarget else "$aliasTarget $restArgs", depth + 1)
+            return
+        }
+        val macroTarget = prefs.getMacros()[firstWord]
+        if (macroTarget != null && restArgs.isEmpty() && !firstWord.equals("unmacro", true)) {
+            executeCommand(macroTarget, depth + 1)
+            return
+        }
 
         val res = ScarletNative.route(trimmed)
         if (res.action != ScarletNative.ACTION_PICK_INDEX) clearPendingMatches()
@@ -587,8 +709,33 @@ class MainActivity : Activity() {
             ScarletNative.ACTION_OPEN_APP -> handleOpenResult(actions.openApp(res.message), "open")
             ScarletNative.ACTION_APP_INFO -> handleOpenResult(actions.openAppInfo(res.message), "info")
             ScarletNative.ACTION_PICK_INDEX -> {
-                val idx = (res.message.toIntOrNull() ?: 0) - 1
-                if (pendingMatches.isEmpty() || idx !in pendingMatches.indices) {
+                val pickNum = res.message.toIntOrNull() ?: 0
+                val idx = pickNum - 1
+                val share = pendingShareText
+                if (share != null) {
+                    clearPendingMatches()
+                    when (pickNum) {
+                        1 -> {
+                            val name = "shared_${System.currentTimeMillis() / 1000L}.txt"
+                            if (notes.save(name, share)) terminalView.appendOutput("[ok] saved $name")
+                            else terminalView.appendOutput("[err] save failed")
+                        }
+                        2 -> {
+                            closeOverlays()
+                            if (qrView.show(share)) qrView.visibility = View.VISIBLE
+                            else terminalView.appendOutput("[err] text too long for QR (max 134B)")
+                        }
+                        3 -> {
+                            if (actions.copyToClipboard(share)) terminalView.appendOutput("[ok] copied to clipboard")
+                            else terminalView.appendOutput("[err] clipboard unavailable")
+                        }
+                        4 -> {
+                            if (actions.openUrl(share)) terminalView.appendOutput("opening shared url...")
+                            else terminalView.appendOutput("[err] not a valid http/https URL")
+                        }
+                        else -> terminalView.appendOutput("share cancelled")
+                    }
+                } else if (pendingMatches.isEmpty() || idx !in pendingMatches.indices) {
                     terminalView.appendOutput("[warn] no pending choice #${res.message} (run `open <query>` first)")
                 } else {
                     val chosen = pendingMatches[idx]
@@ -696,6 +843,40 @@ class MainActivity : Activity() {
             ScarletNative.ACTION_SETUP -> showOnboarding()
             ScarletNative.ACTION_STATS -> openDashboard()
             ScarletNative.ACTION_DRAWER -> openDrawer()
+            ScarletNative.ACTION_ALIAS -> handleAliasCommand(trimmed, res.message)
+            ScarletNative.ACTION_MACRO -> handleMacroCommand(trimmed, res.message)
+            ScarletNative.ACTION_WEB -> {
+                val parts = res.message.split(Regex("\\s+"), limit = 2)
+                val engine = parts.getOrNull(0)?.lowercase(Locale.ROOT).orEmpty()
+                val arg = parts.getOrNull(1).orEmpty()
+                val ok = if (engine == "url") actions.openUrl(arg) else actions.openWebSearch(engine, arg)
+                if (ok) terminalView.appendOutput("opening $engine: ${arg.take(60)}")
+                else terminalView.appendOutput("[err] cannot open $engine target")
+            }
+            ScarletNative.ACTION_QR -> {
+                closeOverlays()
+                if (qrView.show(res.message)) qrView.visibility = View.VISIBLE
+                else terminalView.appendOutput("[err] QR text must be 1..134 UTF-8 bytes")
+            }
+            ScarletNative.ACTION_BACKUP -> {
+                if (res.message == "export") {
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_TITLE, "scarlet-backup.json")
+                    }
+                    runCatching { startActivityForResult(intent, REQ_EXPORT_BACKUP) }
+                        .onFailure { terminalView.appendOutput("[err] file picker unavailable") }
+                } else {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/json"
+                    }
+                    runCatching { startActivityForResult(intent, REQ_IMPORT_BACKUP) }
+                        .onFailure { terminalView.appendOutput("[err] file picker unavailable") }
+                }
+            }
+            ScarletNative.ACTION_SCRIPT -> handleScriptCommand(res.message)
             ScarletNative.ACTION_TEXT -> {
                 if (trimmed.equals("sysinfo", true) || trimmed.equals("si", true)) {
                     terminalView.appendOutput(actions.sysInfoLines(prefs))
@@ -703,9 +884,10 @@ class MainActivity : Activity() {
                     terminalView.appendOutput(
                         "apps:   camera | dialer | open <app> | info <app> | apps [filter]\n" +
                             "hw:     torch [on|off] | wifi | bt | data | dnd | display | sound\n" +
-                            "deck:   config | tab new|next|close | theme <name> | note [name] | = <expr>\n" +
-                            "hud:    hud <text|clear> | timer <min> | drawer | setup | stats | diag\n" +
-                            "system: lock | locklen <12..64> | relock | kb | settings [home] | update"
+                            "web:    g <q> | yt <q> | map <place> | url <link> | qr <text>\n" +
+                            "shell:  alias | macro | && | script <op> | note [name] | = <expr>\n" +
+                            "deck:   config | tab | theme | hud | timer | drawer | setup | stats | diag\n" +
+                            "system: export | import | lock | locklen | relock | kb | settings | update"
                     )
                 } else terminalView.appendOutput(res.message)
             }
@@ -713,6 +895,118 @@ class MainActivity : Activity() {
         }
 
         terminalView.setFallbackBadge(!ScarletNative.isNativeReady)
+    }
+
+    private fun handleAliasCommand(fullCmd: String, arg: String) {
+        val isUnalias = fullCmd.lowercase(Locale.ROOT).startsWith("unalias")
+        val map = prefs.getAliases()
+        if (isUnalias) {
+            val k = arg.trim()
+            if (map.remove(k) != null) {
+                prefs.saveAliases(map)
+                terminalView.appendOutput("[ok] removed alias '$k'")
+            } else terminalView.appendOutput("[err] alias not found: $k")
+            return
+        }
+        if (arg == "list" || arg.isBlank()) {
+            if (map.isEmpty()) terminalView.appendOutput("no aliases (usage: alias c=\"camera\")")
+            else terminalView.appendOutput(map.entries.joinToString("\n") { "  ${it.key} -> ${it.value}" })
+            return
+        }
+        val eq = arg.indexOf('=')
+        if (eq <= 0) {
+            terminalView.appendOutput("[err] usage: alias <name>=\"<command>\"")
+            return
+        }
+        val k = arg.substring(0, eq).trim()
+        val v = arg.substring(eq + 1).trim().trim('"')
+        if (k.isBlank() || v.isBlank()) {
+            terminalView.appendOutput("[err] usage: alias <name>=\"<command>\"")
+            return
+        }
+        map[k] = v
+        prefs.saveAliases(map)
+        terminalView.appendOutput("[ok] alias $k -> $v")
+    }
+
+    private fun handleMacroCommand(fullCmd: String, arg: String) {
+        val isUnmacro = fullCmd.lowercase(Locale.ROOT).startsWith("unmacro")
+        val map = prefs.getMacros()
+        if (isUnmacro) {
+            val k = arg.trim()
+            if (map.remove(k) != null) {
+                prefs.saveMacros(map)
+                terminalView.appendOutput("[ok] removed macro '$k'")
+            } else terminalView.appendOutput("[err] macro not found: $k")
+            return
+        }
+        if (arg == "list" || arg.isBlank()) {
+            if (map.isEmpty()) terminalView.appendOutput("no macros (usage: macro night \"torch off && lock\")")
+            else terminalView.appendOutput(map.entries.joinToString("\n") { "  ${it.key} -> ${it.value}" })
+            return
+        }
+        val parts = arg.split(Regex("\\s+"), limit = 2)
+        val k = parts.getOrNull(0)?.trim().orEmpty()
+        val v = parts.getOrNull(1)?.trim()?.trim('"').orEmpty()
+        if (k.isBlank() || v.isBlank()) {
+            terminalView.appendOutput("[err] usage: macro <name> \"<cmd1 && cmd2>\"")
+            return
+        }
+        map[k] = v
+        prefs.saveMacros(map)
+        terminalView.appendOutput("[ok] macro $k -> $v")
+    }
+
+    private fun handleScriptCommand(arg: String) {
+        val parts = arg.trim().split(Regex("\\s+"), limit = 2)
+        val op = parts.getOrNull(0)?.lowercase(Locale.ROOT).orEmpty()
+        val name = parts.getOrNull(1)?.trim().orEmpty()
+        when (op) {
+            "", "list", "ls" -> {
+                val list = scripts.listScripts()
+                terminalView.appendOutput(
+                    if (list.isEmpty()) "no scripts (usage: script new <name>)"
+                    else "scripts: ${list.joinToString("  ")}"
+                )
+            }
+            "new" -> {
+                if (name.isEmpty()) {
+                    terminalView.appendOutput("[err] usage: script new <name>")
+                    return
+                }
+                val file = scripts.createTemplate(name)
+                closeOverlays()
+                editorView.openCustom(file, scripts.read(file)) { fn, body -> scripts.save(fn, body) }
+                editorView.visibility = View.VISIBLE
+            }
+            "edit" -> {
+                if (name.isEmpty()) {
+                    terminalView.appendOutput("[err] usage: script edit <name>")
+                    return
+                }
+                val file = scripts.sanitizeName(name)
+                closeOverlays()
+                editorView.openCustom(file, scripts.read(file)) { fn, body -> scripts.save(fn, body) }
+                editorView.visibility = View.VISIBLE
+            }
+            "run" -> {
+                if (name.isEmpty()) {
+                    terminalView.appendOutput("[err] usage: script run <name>")
+                    return
+                }
+                val status = scripts.run(
+                    name = name,
+                    onEcho = { msg -> terminalView.appendOutput(msg) },
+                    onCommand = { cmd -> executeCommand(cmd, depth = 1) }
+                )
+                terminalView.appendOutput(status)
+            }
+            "rm", "del" -> {
+                if (scripts.remove(name)) terminalView.appendOutput("[ok] removed script: ${scripts.sanitizeName(name)}")
+                else terminalView.appendOutput("[err] script not found: $name")
+            }
+            else -> terminalView.appendOutput("[err] usage: script new|list|edit|run|rm <name>")
+        }
     }
 
     private fun runDiagnostics() {

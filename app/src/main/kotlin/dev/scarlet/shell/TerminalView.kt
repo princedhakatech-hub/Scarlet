@@ -84,7 +84,10 @@ class TerminalView(
         "clear", "cls", "help", "wifi", "bt", "bluetooth", "data",
         "dnd", "display", "sound", "kb code", "kb shell", "ime setup",
         "settings", "settings home", "exit-launcher",
-        "update", "update check", "update check --fresh"
+        "update", "update check", "update check --fresh",
+        "alias ", "aliases", "unalias ", "macro ", "macros", "unmacro ",
+        "g ", "yt ", "map ", "url ", "qr ", "export", "import",
+        "script new ", "script list", "script edit ", "script run ", "script rm "
     )
 
     init {

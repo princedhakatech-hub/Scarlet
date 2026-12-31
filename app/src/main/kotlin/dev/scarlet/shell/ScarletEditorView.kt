@@ -21,6 +21,7 @@ class ScarletEditorView(
 ) : LinearLayout(context) {
 
     private var fileName = "scratch.txt"
+    private var customSaveFn: ((String, String) -> Boolean)? = null
     private val buffer = StringBuilder()
     private var cursorIdx = 0
     private var dirty = false
@@ -140,10 +141,23 @@ class ScarletEditorView(
     }
 
     fun openFile(name: String) {
+        customSaveFn = null
         fileName = notes.sanitizeName(name)
         val existing = notes.read(fileName)
         buffer.clear()
         buffer.append(existing)
+        cursorIdx = buffer.length
+        undoStack.clear()
+        dirty = false
+        applyTheme()
+        render()
+    }
+
+    fun openCustom(name: String, initialContent: String, saveFn: (String, String) -> Boolean) {
+        customSaveFn = saveFn
+        fileName = name
+        buffer.clear()
+        buffer.append(initialContent)
         cursorIdx = buffer.length
         undoStack.clear()
         dirty = false
@@ -174,7 +188,7 @@ class ScarletEditorView(
     }
 
     private fun save() {
-        val ok = notes.save(fileName, buffer.toString())
+        val ok = customSaveFn?.invoke(fileName, buffer.toString()) ?: notes.save(fileName, buffer.toString())
         dirty = !ok
         statusView.text = if (ok) "[ok] saved $fileName (${buffer.length}B)" else "[err] save failed"
         if (ok) onSaved(fileName)

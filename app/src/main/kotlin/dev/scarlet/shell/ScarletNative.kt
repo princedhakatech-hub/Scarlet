@@ -43,6 +43,12 @@ object ScarletNative {
     const val ACTION_SETUP = 28
     const val ACTION_STATS = 29
     const val ACTION_DRAWER = 30
+    const val ACTION_ALIAS = 31
+    const val ACTION_MACRO = 32
+    const val ACTION_WEB = 33
+    const val ACTION_QR = 34
+    const val ACTION_BACKUP = 35
+    const val ACTION_SCRIPT = 36
 
     private const val TRAP_SENTINEL = -1L
     private const val MAX_CONSECUTIVE_TRAPS = 3
@@ -234,6 +240,13 @@ object ScarletNative {
                 "stats" -> RouteResult(ACTION_STATS, "", false)
                 "drawer" -> RouteResult(ACTION_DRAWER, "", false)
                 "hud" -> RouteResult(ACTION_HUD, "status", false)
+                "aliases", "alias" -> RouteResult(ACTION_ALIAS, "list", false)
+                "macros", "macro" -> RouteResult(ACTION_MACRO, "list", false)
+                "export" -> RouteResult(ACTION_BACKUP, "export", false)
+                "import" -> RouteResult(ACTION_BACKUP, "import", false)
+                "script", "scripts" -> RouteResult(ACTION_SCRIPT, "list", false)
+                "g", "yt", "map", "url" -> RouteResult(ACTION_UNKNOWN, "usage: g|yt|map|url <query>", false)
+                "qr" -> RouteResult(ACTION_UNKNOWN, "usage: qr <text>", false)
                 "diag" -> RouteResult(ACTION_DIAG, "", false)
                 "sysinfo", "si" -> RouteResult(ACTION_TEXT, "SCARLET shell | fallback mode", false)
                 "apps" -> RouteResult(ACTION_APPS, "", false)
@@ -273,6 +286,11 @@ object ScarletNative {
                 if (mins != null && mins in 1..180) RouteResult(ACTION_HUD, mins.toString(), false)
                 else RouteResult(ACTION_UNKNOWN, "usage: timer <1..180>", false)
             }
+            "alias", "unalias" -> RouteResult(ACTION_ALIAS, rest1, false)
+            "macro", "unmacro" -> RouteResult(ACTION_MACRO, rest1, false)
+            "g", "yt", "map", "url" -> RouteResult(ACTION_WEB, trimmed, false)
+            "qr" -> RouteResult(ACTION_QR, rest1, false)
+            "script" -> RouteResult(ACTION_SCRIPT, rest1, false)
             "apps" -> RouteResult(ACTION_APPS, rest1, false)
             "ls" -> if (t2 == "apps") RouteResult(ACTION_APPS, rest2, false)
             else RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)

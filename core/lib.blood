@@ -36,6 +36,12 @@ namespace scarlet_core
 //  28 = ACTION_SETUP           (open interactive CLI onboarding wizard)
 //  29 = ACTION_STATS           (open visual diagnostics & stats dashboard)
 //  30 = ACTION_DRAWER          (toggle left-edge Termux-style drawer)
+//  31 = ACTION_ALIAS           (payload: "list"|"rm:<k>"|"set:<k>=<v>")
+//  32 = ACTION_MACRO           (payload: "list"|"rm:<k>"|"set:<k>=<cmd>")
+//  33 = ACTION_WEB             (payload: "g:<q>"|"yt:<q>"|"map:<q>"|"url:<link>")
+//  34 = ACTION_QR              (payload: text to encode into offline QR)
+//  35 = ACTION_BACKUP          (payload: "export"|"import")
+//  36 = ACTION_SCRIPT          (payload: "list"|"new:<n>"|"edit:<n>"|"run:<n>"|"rm:<n>")
 
 const MAX_INPUT_BYTES: u64 = 256u64
 const MAX_PROGRESS_IDX: u64 = 0x7FFF_FFFFu64
@@ -126,7 +132,7 @@ fn pack(action: u64, src: [u8], mut out: [u8]) -> u64 {
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.3", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.4", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
@@ -205,6 +211,27 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         }
         if eq_bytes_ci(tok1, "hud") {
             return pack(27u64, "status", mut out)
+        }
+        if eq_bytes_ci(tok1, "aliases") || eq_bytes_ci(tok1, "alias") {
+            return pack(31u64, "list", mut out)
+        }
+        if eq_bytes_ci(tok1, "macros") || eq_bytes_ci(tok1, "macro") {
+            return pack(32u64, "list", mut out)
+        }
+        if eq_bytes_ci(tok1, "export") {
+            return pack(35u64, "export", mut out)
+        }
+        if eq_bytes_ci(tok1, "import") {
+            return pack(35u64, "import", mut out)
+        }
+        if eq_bytes_ci(tok1, "script") || eq_bytes_ci(tok1, "scripts") {
+            return pack(36u64, "list", mut out)
+        }
+        if eq_bytes_ci(tok1, "g") || eq_bytes_ci(tok1, "yt") || eq_bytes_ci(tok1, "map") || eq_bytes_ci(tok1, "url") {
+            return pack(8u64, "usage: g|yt|map|url <query>", mut out)
+        }
+        if eq_bytes_ci(tok1, "qr") {
+            return pack(8u64, "usage: qr <text>", mut out)
         }
         if eq_bytes_ci(tok1, "diag") {
             return pack(20u64, "", mut out)
@@ -315,6 +342,27 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
             }
         }
         return pack(8u64, "usage: timer <1..180>", mut out)
+    }
+    if eq_bytes_ci(tok1, "alias") {
+        return pack(31u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "unalias") {
+        return pack(31u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "macro") {
+        return pack(32u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "unmacro") {
+        return pack(32u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "g") || eq_bytes_ci(tok1, "yt") || eq_bytes_ci(tok1, "map") || eq_bytes_ci(tok1, "url") {
+        return pack(33u64, cmd, mut out)
+    }
+    if eq_bytes_ci(tok1, "qr") {
+        return pack(34u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "script") {
+        return pack(36u64, rest1, mut out)
     }
     if eq_bytes_ci(tok1, "apps") {
         return pack(10u64, rest1, mut out)
@@ -465,6 +513,12 @@ test "open preserves payload casing and locklen validates bounds" {
     assert (scarlet_route("setup", mut out) >> 32u64) == 28u64
     assert (scarlet_route("stats", mut out) >> 32u64) == 29u64
     assert (scarlet_route("drawer", mut out) >> 32u64) == 30u64
+    assert (scarlet_route("aliases", mut out) >> 32u64) == 31u64
+    assert (scarlet_route("macros", mut out) >> 32u64) == 32u64
+    assert (scarlet_route("yt lofi", mut out) >> 32u64) == 33u64
+    assert (scarlet_route("qr hello", mut out) >> 32u64) == 34u64
+    assert (scarlet_route("export", mut out) >> 32u64) == 35u64
+    assert (scarlet_route("script list", mut out) >> 32u64) == 36u64
 }
 
 test "lock checker is case sensitive and rejects empty target" {

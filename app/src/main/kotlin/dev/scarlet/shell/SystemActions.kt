@@ -166,6 +166,36 @@ class SystemActions(private val context: Context) {
 
     fun launchDialer(): Boolean = tryStart(Intent(Intent.ACTION_DIAL))
 
+    fun openUrl(raw: String): Boolean {
+        val trimmed = raw.trim()
+        val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+        val lower = withScheme.lowercase(Locale.ROOT)
+        // Strict scheme allowlist — block file://, content://, javascript:, intent:
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return false
+        return tryStart(Intent(Intent.ACTION_VIEW, Uri.parse(withScheme)))
+    }
+
+    fun openWebSearch(engine: String, query: String): Boolean {
+        val q = Uri.encode(query.trim())
+        val url = when (engine) {
+            "g" -> "https://www.google.com/search?q=$q"
+            // Direct YouTube search URL skips the addictive Home/Shorts feed!
+            "yt" -> "https://m.youtube.com/results?search_query=$q"
+            "map" -> "https://www.google.com/maps/search/?api=1&query=$q"
+            else -> return openUrl(query)
+        }
+        return tryStart(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+
+    fun copyToClipboard(text: String, label: String = "Scarlet"): Boolean = try {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            ?: return false
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        true
+    } catch (_: Throwable) {
+        false
+    }
+
     fun openSettings(): Boolean = tryStart(Intent(Settings.ACTION_SETTINGS))
 
     fun openHomeSettings(): Boolean = tryStart(

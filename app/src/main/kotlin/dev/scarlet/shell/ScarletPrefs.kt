@@ -42,6 +42,8 @@ class ScarletPrefs(context: Context) {
         private const val KEY_ONBOARDING_DONE = "onboarding_done"
         private const val KEY_PINNED_HUD = "pinned_hud_text"
         private const val KEY_TIMER_END_MS = "timer_end_ms"
+        private const val KEY_ALIASES_JSON = "aliases_json"
+        private const val KEY_MACROS_JSON = "macros_json"
 
         private const val KEY_UPDATE_ETAG = "update_etag"
         private const val KEY_UPDATE_JSON = "update_json"
@@ -137,6 +139,34 @@ class ScarletPrefs(context: Context) {
     var timerEndEpochMs: Long
         get() = safeLong(KEY_TIMER_END_MS, 0L)
         set(value) = prefs.edit().putLong(KEY_TIMER_END_MS, value).apply()
+
+    fun getAliases(): MutableMap<String, String> = loadJsonMap(KEY_ALIASES_JSON)
+    fun saveAliases(map: Map<String, String>) = saveJsonMap(KEY_ALIASES_JSON, map)
+
+    fun getMacros(): MutableMap<String, String> = loadJsonMap(KEY_MACROS_JSON)
+    fun saveMacros(map: Map<String, String>) = saveJsonMap(KEY_MACROS_JSON, map)
+
+    private fun loadJsonMap(key: String): MutableMap<String, String> {
+        val raw = safeString(key, "")
+        if (raw.isEmpty()) return mutableMapOf()
+        return runCatching {
+            val obj = org.json.JSONObject(raw)
+            val out = mutableMapOf<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optString(k, "")
+                if (k.isNotBlank() && v.isNotBlank()) out[k] = v
+            }
+            out
+        }.getOrElse { mutableMapOf() }
+    }
+
+    private fun saveJsonMap(key: String, map: Map<String, String>) {
+        val obj = org.json.JSONObject()
+        for ((k, v) in map) obj.put(k, v)
+        prefs.edit().putString(key, obj.toString()).apply()
+    }
 
     fun exportConfigJson(): String {
         val obj = org.json.JSONObject()
