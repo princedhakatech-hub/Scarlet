@@ -369,7 +369,8 @@ object ScarletNative {
                 t2 == "check" && parts.size == 2 -> RouteResult(ACTION_UPDATE, "check", false)
                 t2 == "check" && parts.size == 3 && rest2.equals("--fresh", true) -> RouteResult(ACTION_UPDATE, "fresh", false)
                 t2 == "--fresh" && parts.size == 2 -> RouteResult(ACTION_UPDATE, "fresh", false)
-                else -> RouteResult(ACTION_UNKNOWN, "usage: update [check [--fresh]]", false)
+                (t2 == "-y" || t2 == "now") && parts.size == 2 -> RouteResult(ACTION_UPDATE, "yes", false)
+                else -> RouteResult(ACTION_UNKNOWN, "usage: update [-y | now | check [--fresh]]", false)
             }
             else -> RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)
         }

@@ -14,7 +14,7 @@ namespace scarlet_core
 //   6 = ACTION_CLEAR           (clear terminal scrollback)
 //   7 = ACTION_OPEN_APP        (payload: exact-cased app query)
 //   8 = ACTION_UNKNOWN         (payload: error/usage message)
-//   9 = ACTION_UPDATE          (payload: "install" | "check" | "fresh")
+//   9 = ACTION_UPDATE          (payload: "install" | "yes" | "check" | "fresh")
 //  10 = ACTION_APPS            (payload: optional filter query)
 //  11 = ACTION_SETTINGS        (bare Android Settings)
 //  12 = ACTION_SETTINGS_PANEL  (payload: "wifi"|"bt"|"data"|"dnd"|"display"|"sound")
@@ -146,7 +146,7 @@ fn pack(action: u64, src: [u8], mut out: [u8]) -> u64 {
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.11", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.12", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
@@ -558,7 +558,10 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         if rest2.len() == 0u64 && eq_bytes_ci(tok2, "--fresh") {
             return pack(9u64, "fresh", mut out)
         }
-        return pack(8u64, "usage: update [check [--fresh]]", mut out)
+        if rest2.len() == 0u64 && (eq_bytes_ci(tok2, "-y") || eq_bytes_ci(tok2, "now")) {
+            return pack(9u64, "yes", mut out)
+        }
+        return pack(8u64, "usage: update [-y | now | check [--fresh]]", mut out)
     }
 
     pack(8u64, "unknown command (try: help)", mut out)
@@ -682,6 +685,12 @@ test "open preserves payload casing and locklen validates bounds" {
     let pr_inr = scarlet_route("prompt ₹", mut out)
     assert (pr_inr >> 32u64) == 50u64
     assert eq_bytes_exact(out[0u64..(pr_inr & 0xFFFF_FFFFu64)], "₹")
+    let up_yes = scarlet_route("update -y", mut out)
+    assert (up_yes >> 32u64) == 9u64
+    assert eq_bytes_exact(out[0u64..(up_yes & 0xFFFF_FFFFu64)], "yes")
+    let up_now = scarlet_route("update now", mut out)
+    assert (up_now >> 32u64) == 9u64
+    assert eq_bytes_exact(out[0u64..(up_now & 0xFFFF_FFFFu64)], "yes")
 }
 
 test "lock checker is case sensitive and rejects empty target" {

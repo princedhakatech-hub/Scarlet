@@ -36,7 +36,8 @@ class TerminalView(
     private val onOpenDrawer: () -> Unit = {},
     private val onSessionShortcut: (String) -> Unit = {}, // "new", "next", "close"
     private val onQuickPhone: () -> Unit = {},
-    private val onQuickCamera: () -> Unit = {}
+    private val onQuickCamera: () -> Unit = {},
+    private val onScrollbackCleared: () -> Unit = {}
 ) : LinearLayout(context) {
 
     data class LogLine(val time: String, val isCmd: Boolean, val text: String)
@@ -93,7 +94,7 @@ class TerminalView(
         "clear", "cls", "help", "wifi", "bt", "bluetooth", "data",
         "dnd", "display", "sound", "kb code", "kb shell", "ime setup",
         "settings", "settings home", "exit-launcher",
-        "update", "update check", "update check --fresh",
+        "update", "update -y", "update now", "update check", "update check --fresh",
         "alias ", "aliases", "unalias ", "macro ", "macros", "unmacro ",
         "g ", "yt ", "map ", "url ", "qr ", "export", "import",
         "script new ", "script list", "script edit ", "script run ", "script rm ",
@@ -401,10 +402,48 @@ class TerminalView(
         renderPrompt()
     }
 
+    fun exportScrollbackJson(maxLines: Int = 120): String {
+        val arr = org.json.JSONArray()
+        for (entry in lines.takeLast(maxLines)) {
+            val obj = org.json.JSONObject()
+            obj.put("t", entry.time)
+            obj.put("c", entry.isCmd)
+            obj.put("x", entry.text)
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    fun importScrollbackJson(rawJson: String) {
+        if (rawJson.isBlank()) return
+        val loaded = runCatching {
+            val arr = org.json.JSONArray(rawJson)
+            val out = mutableListOf<LogLine>()
+            val start = (arr.length() - 120).coerceAtLeast(0)
+            for (i in start until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val text = obj.optString("x", "")
+                if (text.length > 1000) continue
+                out.add(
+                    LogLine(
+                        time = obj.optString("t", ""),
+                        isCmd = obj.optBoolean("c", false),
+                        text = text
+                    )
+                )
+            }
+            out
+        }.getOrNull() ?: return
+        if (loaded.isEmpty()) return
+        lines.clear()
+        lines.addAll(loaded)
+        renderScrollback(forceScrollBottom = true)
+    }
+
     private fun formatPromptLabel(): String = if (ScarletPalette.isHudTheme) {
-        if (promptSymbol == ">") "PS scarlet:\\> " else "PS scarlet:\\$promptSymbol "
+        "PS $promptSymbol "
     } else {
-        if (promptSymbol == ">") "scarlet> " else "scarlet $promptSymbol "
+        "$promptSymbol "
     }
 
     fun applyThemeAndFont(fontScale: String) {
@@ -611,6 +650,7 @@ class TerminalView(
         lines.clear()
         renderScrollback(forceScrollBottom = false)
         scrollView.post { scrollView.scrollTo(0, 0) }
+        onScrollbackCleared()
     }
 
     fun toggleCursorBlink() {

@@ -216,7 +216,9 @@ object ScarletUpdater {
         prefs: ScarletPrefs,
         checkOnly: Boolean = false,
         bypassCache: Boolean = false,
+        promptMode: Boolean = false,
         isCancelled: () -> Boolean = { false },
+        onBeforeInstall: () -> Unit = {},
         onLog: (String) -> Unit
     ): Result {
         val pm = context.packageManager
@@ -225,7 +227,7 @@ object ScarletUpdater {
         } catch (_: Throwable) {
             return Result.Failed("cannot read local package info")
         }
-        val localVersionName = pkgInfo.versionName ?: "0.0.11"
+        val localVersionName = pkgInfo.versionName ?: "0.0.12"
         val localVersionCode = pkgInfo.longVersionCode
 
         if (isCancelled()) return Result.Cancelled
@@ -266,7 +268,7 @@ object ScarletUpdater {
         prefs.lastUpdateTag = info.displayVersion
 
         if (checkOnly) {
-            onLog("run `update` to download & install")
+            if (!promptMode) onLog("run `update` to download & install")
             return Result.UpdateAvailable(info.displayVersion, info.formattedSize)
         }
 
@@ -305,7 +307,6 @@ object ScarletUpdater {
         }
 
         // Fail-closed Gate 1: SHA-256 checksum
-        onLog("verifying sha-256...")
         val actualSha = try {
             computeFileSha256(apkFile)
         } catch (t: Throwable) {
@@ -318,14 +319,13 @@ object ScarletUpdater {
         }
 
         // Fail-closed Gate 2: Package name, non-downgrade versionCode, exact/rotated signing cert match
-        onLog("verifying package & signature...")
         val (verifyErr, archiveCode) = verifyArchiveMatchesInstalled(context, apkFile, localVersionCode)
         if (verifyErr != null) {
             apkFile.delete()
             return Result.Failed(verifyErr)
         }
 
-        onLog("[ok] verified ${info.displayVersion}")
+        onLog("[3/4] verifying sha-256... OK  ·  cert... OK")
 
         // One-time "Install unknown apps" permission check
         if (!pm.canRequestPackageInstalls()) {
@@ -347,6 +347,7 @@ object ScarletUpdater {
 
         // Record attempted versionCode so startup cleanup won't wipe APK mid-install
         prefs.lastAttemptedUpdateCode = archiveCode
+        runCatching { onBeforeInstall() }
 
         return launchPackageInstaller(context, prefs, apkFile, info.displayVersion, onLog)
     }
@@ -430,7 +431,7 @@ object ScarletUpdater {
                 override fun onProgressChanged(id: Int, progress: Float) {
                     if (id == activeSessionId) {
                         val pct = (progress * 100f).toInt().coerceIn(0, 100)
-                        onLog(formatProgressBar("updating", pct))
+                        onLog(formatProgressBar("[4/4] updating", pct))
                     }
                 }
                 override fun onFinished(id: Int, success: Boolean) {
@@ -447,7 +448,7 @@ object ScarletUpdater {
             var written = 0L
             var lastPct = -5
             var lastEmitMs = 0L
-            onLog(formatProgressBar("updating", 0))
+            onLog(formatProgressBar("[4/4] updating", 0))
             session.openWrite("scarlet_update.apk", 0L, totalBytes).use { out ->
                 FileInputStream(apkFile).use { input ->
                     while (true) {
@@ -460,7 +461,7 @@ object ScarletUpdater {
                         if (pct == 100 || (pct - lastPct >= 5 && nowMs - lastEmitMs >= PROGRESS_MIN_INTERVAL_MS)) {
                             lastPct = pct
                             lastEmitMs = nowMs
-                            onLog(formatProgressBar("updating", pct))
+                            onLog(formatProgressBar("[4/4] updating", pct))
                         }
                     }
                 }
@@ -630,7 +631,7 @@ object ScarletUpdater {
                 var lastPct = -5
                 var lastEmitMs = 0L
 
-                onLog("downloading [----------] 0%")
+                onLog("[2/4] downloading [----------] 0%")
                 conn.inputStream.use { input ->
                     FileOutputStream(dest).use { output ->
                         while (true) {
@@ -650,7 +651,7 @@ object ScarletUpdater {
                                     lastEmitMs = nowMs
                                     val filled = (pct / 10).coerceIn(0, 10)
                                     val bar = "#".repeat(filled) + "-".repeat(10 - filled)
-                                    onLog("downloading [$bar] $pct%")
+                                    onLog("[2/4] downloading [$bar] $pct%")
                                 }
                             }
                         }

@@ -227,7 +227,8 @@ class MainActivity : Activity() {
             },
             onQuickCamera = {
                 if (!actions.launchCamera()) terminalView.appendOutput("[err] camera unavailable")
-            }
+            },
+            onScrollbackCleared = { persistScrollback() }
         )
 
         configView = ScarletConfigView(
@@ -252,9 +253,9 @@ class MainActivity : Activity() {
             availableUpdateProvider = { availableUpdateTag },
             onUpdateAction = {
                 if (availableUpdateTag != null) {
-                    startInAppUpdate(checkOnly = false, bypassCache = false)
+                    startInAppUpdate(checkOnly = false, bypassCache = false, skipConfirm = true)
                 } else {
-                    startInAppUpdate(checkOnly = true, bypassCache = true)
+                    startInAppUpdate(checkOnly = true, bypassCache = true, skipConfirm = true)
                 }
             },
             onShowGates = { handleGateCommand("list") },
@@ -317,10 +318,11 @@ class MainActivity : Activity() {
 
         setContentView(root)
         applyPreferences()
+        restoreScrollback()
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.11"
+        }.getOrNull() ?: "0.0.12"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -505,6 +507,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        persistScrollback()
         actions.unregisterCallbacks()
         handler.removeCallbacks(blinkTask)
         handler.removeCallbacks(telemetryTask)
@@ -876,16 +879,19 @@ class MainActivity : Activity() {
             historyCursor = history.size
         }
 
-        // Handle pending [y/N] confirmation (for SOS / voice calls & messages)
+        // Handle pending [y/N] confirmation (for SOS / voice calls / winget-style update)
         val pendingConfirm = pendingConfirmCmd
         if (pendingConfirm != null && depth == 0) {
             val ans = trimmed.lowercase(Locale.ROOT)
             clearPendingMatches()
             if (ans == "y" || ans == "yes") {
-                if (pendingConfirm == "__SOS_EXEC__") executeSosConfirmed()
-                else executeCommand(pendingConfirm, depth = 1)
+                when (pendingConfirm) {
+                    "__SOS_EXEC__" -> executeSosConfirmed()
+                    "__UPDATE_EXEC__" -> startInAppUpdate(checkOnly = false, bypassCache = false, skipConfirm = true)
+                    else -> executeCommand(pendingConfirm, depth = 1)
+                }
             } else {
-                terminalView.appendOutput("cancelled")
+                terminalView.appendOutput(if (pendingConfirm == "__UPDATE_EXEC__") "update cancelled" else "cancelled")
             }
             return
         }
@@ -1003,7 +1009,12 @@ class MainActivity : Activity() {
             }
             ScarletNative.ACTION_UPDATE -> {
                 val mode = res.message
-                startInAppUpdate(checkOnly = (mode == "check" || mode == "fresh"), bypassCache = (mode == "fresh"))
+                when (mode) {
+                    "check" -> startInAppUpdate(checkOnly = true, bypassCache = false, skipConfirm = true)
+                    "fresh" -> startInAppUpdate(checkOnly = true, bypassCache = true, skipConfirm = true)
+                    "yes" -> startInAppUpdate(checkOnly = false, bypassCache = false, skipConfirm = true)
+                    else -> startInAppUpdate(checkOnly = true, bypassCache = false, skipConfirm = false)
+                }
             }
             ScarletNative.ACTION_APPS -> terminalView.appendOutput(actions.formatAppsList(res.message.takeIf { it.isNotEmpty() }))
             ScarletNative.ACTION_SETTINGS -> {
@@ -1688,6 +1699,7 @@ class MainActivity : Activity() {
     private fun resumeVerifiedInstallAfterPerm() {
         if (updateRunning || destroyedFlag) return
         updateRunning = true
+        persistScrollback()
         val appCtx = applicationContext
         Thread {
             try {
@@ -1697,7 +1709,7 @@ class MainActivity : Activity() {
                     onLog = { line ->
                         runOnUiThread {
                             if (destroyedFlag) return@runOnUiThread
-                            if (line.startsWith("updating [")) terminalView.replaceLastOutputLine(line)
+                            if (isProgressReplaceLine(line)) terminalView.replaceLastOutputLine(line)
                             else terminalView.appendOutput(line)
                         }
                     }
@@ -1729,10 +1741,11 @@ class MainActivity : Activity() {
                     checkOnly = false,
                     bypassCache = false,
                     isCancelled = { destroyedFlag },
+                    onBeforeInstall = { runOnUiThread { persistScrollback() } },
                     onLog = { line ->
                         runOnUiThread {
                             if (destroyedFlag) return@runOnUiThread
-                            if (line.startsWith("downloading [") || line.startsWith("updating [")) {
+                            if (isProgressReplaceLine(line)) {
                                 terminalView.replaceLastOutputLine(line)
                             } else {
                                 terminalView.appendOutput(line)
@@ -1740,19 +1753,100 @@ class MainActivity : Activity() {
                         }
                     }
                 )
-                handleUpdateOutcomeUi(outcome)
+                handleUpdateOutcomeUi(outcome, askConfirm = false)
             } finally {
                 updateRunning = false
             }
         }.start()
     }
 
-    private fun handleUpdateOutcomeUi(outcome: ScarletUpdater.Result) {
+    private fun scrollbackFile(): java.io.File = java.io.File(filesDir, "scrollback.json")
+
+    private fun persistScrollback() {
+        runCatching {
+            val json = terminalView.exportScrollbackJson(120)
+            val tmp = java.io.File(filesDir, "scrollback.json.tmp")
+            tmp.writeText(json, Charsets.UTF_8)
+            val dst = scrollbackFile()
+            if (!tmp.renameTo(dst)) {
+                dst.writeText(json, Charsets.UTF_8)
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun restoreScrollback() {
+        runCatching {
+            val file = scrollbackFile()
+            if (file.exists() && file.length() in 1L..256_000L) {
+                terminalView.importScrollbackJson(file.readText(Charsets.UTF_8))
+            }
+        }
+    }
+
+    private fun isProgressReplaceLine(line: String): Boolean =
+        line.startsWith("[2/4] downloading [") ||
+            line.startsWith("[4/4] updating [") ||
+            line.startsWith("downloading [") ||
+            line.startsWith("updating [")
+
+    private fun startInAppUpdate(
+        checkOnly: Boolean,
+        bypassCache: Boolean,
+        skipConfirm: Boolean = true
+    ) {
+        if (updateRunning) {
+            terminalView.appendOutput("[err] update already running...")
+            return
+        }
+        updateRunning = true
+        val promptMode = checkOnly && !skipConfirm
+        terminalView.appendOutput(
+            when {
+                bypassCache -> "[1/4] checking github releases (fresh)..."
+                else -> "[1/4] checking github releases..."
+            }
+        )
+        val appCtx = applicationContext
+        Thread {
+            try {
+                val outcome = ScarletUpdater.checkAndUpdate(
+                    context = appCtx,
+                    prefs = prefs,
+                    checkOnly = checkOnly,
+                    bypassCache = bypassCache,
+                    promptMode = promptMode,
+                    isCancelled = { destroyedFlag },
+                    onBeforeInstall = { runOnUiThread { persistScrollback() } },
+                    onLog = { line ->
+                        runOnUiThread {
+                            if (destroyedFlag) return@runOnUiThread
+                            if (isProgressReplaceLine(line)) {
+                                terminalView.replaceLastOutputLine(line)
+                            } else {
+                                terminalView.appendOutput(line)
+                            }
+                        }
+                    }
+                )
+                handleUpdateOutcomeUi(outcome, askConfirm = promptMode)
+            } finally {
+                updateRunning = false
+            }
+        }.start()
+    }
+
+    private fun handleUpdateOutcomeUi(outcome: ScarletUpdater.Result, askConfirm: Boolean = false) {
         runOnUiThread {
             if (destroyedFlag) return@runOnUiThread
             when (outcome) {
                 is ScarletUpdater.Result.UpdateAvailable -> {
                     availableUpdateTag = outcome.version
+                    if (askConfirm && !isLockVisible()) {
+                        pendingConfirmCmd = "__UPDATE_EXEC__"
+                        terminalView.appendOutput("[?] download & install ${outcome.version}? [y/N]")
+                        terminalView.setContextHint("update ${outcome.version}: type y to install, n or ESC to cancel")
+                    }
                     if (configView.visibility == View.VISIBLE) configView.rebuild()
                 }
                 is ScarletUpdater.Result.UpToDate -> {
@@ -1766,7 +1860,7 @@ class MainActivity : Activity() {
                 is ScarletUpdater.Result.InstalledLaunched -> {
                     availableUpdateTag = null
                     pendingInstallAfterPerm = false
-                    terminalView.appendOutput("launching installer for ${outcome.version}...")
+                    terminalView.appendOutput("installing ${outcome.version} via PackageInstaller...")
                     if (configView.visibility == View.VISIBLE) configView.rebuild()
                 }
                 is ScarletUpdater.Result.Failed -> {
@@ -1775,40 +1869,6 @@ class MainActivity : Activity() {
                 is ScarletUpdater.Result.Cancelled -> Unit
             }
         }
-    }
-
-    private fun startInAppUpdate(checkOnly: Boolean, bypassCache: Boolean) {
-        if (updateRunning) {
-            terminalView.appendOutput("[err] update already running...")
-            return
-        }
-        updateRunning = true
-        terminalView.appendOutput(if (bypassCache) "checking github releases (fresh)..." else "checking github releases...")
-        val appCtx = applicationContext
-        Thread {
-            try {
-                val outcome = ScarletUpdater.checkAndUpdate(
-                    context = appCtx,
-                    prefs = prefs,
-                    checkOnly = checkOnly,
-                    bypassCache = bypassCache,
-                    isCancelled = { destroyedFlag },
-                    onLog = { line ->
-                        runOnUiThread {
-                            if (destroyedFlag) return@runOnUiThread
-                            if (line.startsWith("downloading [") || line.startsWith("updating [")) {
-                                terminalView.replaceLastOutputLine(line)
-                            } else {
-                                terminalView.appendOutput(line)
-                            }
-                        }
-                    }
-                )
-                handleUpdateOutcomeUi(outcome)
-            } finally {
-                updateRunning = false
-            }
-        }.start()
     }
 
     private fun stepHistoryUp(): String? {
