@@ -138,7 +138,9 @@ class ScarletImeService : InputMethodService() {
             variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD
         val noPersonalized = ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
 
-        view.mode = if (isPassword || noPersonalized) ScarletImeView.Mode.LOCK else manualMode
+        val lockInput = isPassword || noPersonalized
+        view.isSystemPasswordMode = lockInput
+        view.mode = if (lockInput) ScarletImeView.Mode.LOCK else manualMode
 
         val imeOpts = info?.imeOptions ?: 0
         val noEnterAction = (imeOpts and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0

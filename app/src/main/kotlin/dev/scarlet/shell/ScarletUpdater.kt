@@ -55,6 +55,7 @@ object ScarletUpdater {
 
     sealed class Result {
         data object UpToDate : Result()
+        data class UpdateAvailable(val version: String, val sizeLabel: String = "") : Result()
         data object Cancelled : Result()
         data class InstalledLaunched(val version: String) : Result()
         data class NeedsInstallPermission(val version: String) : Result()
@@ -95,7 +96,7 @@ object ScarletUpdater {
     }
 
     fun normalizeTag(raw: String): String {
-        val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+        val cleaned = raw.trim().trimEnd('/').removePrefix("v").removePrefix("V")
         return if (cleaned.isBlank()) "v0.0.0" else "v$cleaned"
     }
 
@@ -213,7 +214,7 @@ object ScarletUpdater {
         } catch (_: Throwable) {
             return Result.Failed("cannot read local package info")
         }
-        val localVersionName = pkgInfo.versionName ?: "0.0.7"
+        val localVersionName = pkgInfo.versionName ?: "0.0.8"
         val localVersionCode = pkgInfo.longVersionCode
 
         if (isCancelled()) return Result.Cancelled
@@ -238,7 +239,7 @@ object ScarletUpdater {
         }
 
         if (!isRemoteNewer(info.tagName, localVersionName)) {
-            onLog("[ok] up to date (v$localVersionName)")
+            onLog("[ok] already on latest (v$localVersionName)")
             return Result.UpToDate
         }
 
@@ -255,7 +256,7 @@ object ScarletUpdater {
 
         if (checkOnly) {
             onLog("run `update` to download & install")
-            return Result.UpToDate
+            return Result.UpdateAvailable(info.displayVersion, info.formattedSize)
         }
 
         if (info.apkSizeBytes > MAX_APK_BYTES) {
@@ -336,18 +337,64 @@ object ScarletUpdater {
         // Record attempted versionCode so startup cleanup won't wipe APK mid-install
         prefs.lastAttemptedUpdateCode = archiveCode
 
-        // Direct PackageInstaller handoff via ScarletApkProvider (zero Chrome!)
+        return launchPackageInstaller(context, prefs, apkFile, info.displayVersion)
+    }
+
+    /**
+     * Re-verifies and launches a cached verified update APK (used when auto-resuming
+     * right after the user grants 'Install unknown apps' permission).
+     */
+    fun launchCachedApkIfVerified(context: Context, prefs: ScarletPrefs): Result? {
+        val pm = context.packageManager
+        if (!pm.canRequestPackageInstalls()) return null
+        val apkFile = File(File(context.cacheDir, ScarletApkProvider.UPDATE_DIR_NAME), ScarletApkProvider.UPDATE_FILE_NAME)
+        if (!apkFile.exists() || apkFile.length() <= 0L) return null
+        val expectedSha = prefs.updateSha256
+        if (expectedSha.length != 64) return null
+        val actualSha = runCatching { computeFileSha256(apkFile) }.getOrNull() ?: return null
+        if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+            apkFile.delete()
+            return null
+        }
+        val localCode = runCatching {
+            pm.getPackageInfo(context.packageName, 0).longVersionCode
+        }.getOrDefault(0L)
+        val (verifyErr, archiveCode) = verifyArchiveMatchesInstalled(context, apkFile, localCode)
+        if (verifyErr != null) {
+            apkFile.delete()
+            return Result.Failed(verifyErr)
+        }
+        val version = prefs.lastUpdateTag.ifBlank { "latest" }
+        prefs.lastAttemptedUpdateCode = archiveCode
+        return launchPackageInstaller(context, prefs, apkFile, version)
+    }
+
+    private fun launchPackageInstaller(
+        context: Context,
+        prefs: ScarletPrefs,
+        apkFile: File,
+        version: String
+    ): Result {
+        // Direct PackageInstaller handoff via ScarletApkProvider (zero Chrome!) with ACTION_INSTALL_PACKAGE fallback
         return try {
             val contentUri = Uri.parse(
                 "content://${context.packageName}.apkprovider/${ScarletApkProvider.UPDATE_FILE_NAME}"
             )
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(contentUri, ScarletApkProvider.APK_MIME)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(installIntent)
-            onLog("launching installer for ${info.displayVersion}...")
-            Result.InstalledLaunched(info.displayVersion)
+            try {
+                context.startActivity(viewIntent)
+            } catch (_: Throwable) {
+                @Suppress("DEPRECATION")
+                val fallbackIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                    data = contentUri
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallbackIntent)
+            }
+            Result.InstalledLaunched(version)
         } catch (t: Throwable) {
             prefs.lastAttemptedUpdateCode = 0L
             apkFile.delete()

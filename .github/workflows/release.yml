@@ -146,7 +146,11 @@ jobs:
             echo "::error::APK is signed with DEBUG key! Refusing to publish."
             exit 1
           fi
-          CERT_SHA256="$(echo "$CERT_OUT" | awk -F': ' '/SHA-256 digest/{print $2; exit}')"
+          CERT_SHA256="$(echo "$CERT_OUT" | awk '/SHA-256 digest:/{print toupper($NF); exit}')"
+          if ! [[ "$CERT_SHA256" =~ ^[A-F0-9]{64}$ ]]; then
+            echo "::error::Failed to parse valid 64-hex Signing Cert SHA-256 (got: '$CERT_SHA256')"
+            exit 1
+          fi
 
           echo "=== aapt2 badging ==="
           BADGING="$("$BT/aapt2" dump badging "$OUT")"

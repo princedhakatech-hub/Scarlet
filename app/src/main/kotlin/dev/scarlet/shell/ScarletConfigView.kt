@@ -20,6 +20,8 @@ class ScarletConfigView(
     private val onSettingsChanged: () -> Unit,
     private val onExportJson: (String) -> Unit,
     private val onOpenSetup: () -> Unit,
+    private val availableUpdateProvider: () -> String? = { null },
+    private val onUpdateAction: () -> Unit = {},
     private val onClose: () -> Unit
 ) : LinearLayout(context) {
 
@@ -137,6 +139,18 @@ class ScarletConfigView(
         }
 
         addSection("// SYSTEM & SETUP")
+        val availVer = availableUpdateProvider()
+        if (availVer != null) {
+            addActionRow("update available", "[UPDATE -> $availVer]") {
+                onClose()
+                onUpdateAction()
+            }
+        } else {
+            addActionRow("check update", "[CHECK]") {
+                onClose()
+                onUpdateAction()
+            }
+        }
         addActionRow("run onboarding wizard", "[SETUP]") { onOpenSetup() }
         addActionRow("default home launcher", "[OPEN]") { actions.openHomeSettings() }
         addActionRow("scarlet hacker keyboard", "[ENABLE]") { actions.openImeSettings() }

@@ -59,10 +59,14 @@ class MainActivity : Activity() {
         private const val REQ_PERM_CONTACTS = 501
         private const val REQ_PERM_SOS = 502
         private const val MAX_CHAIN_DEPTH = 8
+        private const val AUTO_UPDATE_COOLDOWN_MS = 5L * 60_000L
     }
 
     @Volatile private var updateRunning = false
+    @Volatile private var autoCheckRunning = false
     @Volatile private var destroyedFlag = false
+    private var availableUpdateTag: String? = null
+    private var pendingInstallAfterPerm = false
     private var backCallback: OnBackInvokedCallback? = null
 
     private val screenOffReceiver = object : BroadcastReceiver() {
@@ -203,6 +207,14 @@ class MainActivity : Activity() {
                 }
             },
             onOpenSetup = { showOnboarding() },
+            availableUpdateProvider = { availableUpdateTag },
+            onUpdateAction = {
+                if (availableUpdateTag != null) {
+                    startInAppUpdate(checkOnly = false, bypassCache = false)
+                } else {
+                    startInAppUpdate(checkOnly = true, bypassCache = true)
+                }
+            },
             onClose = { closeOverlays() }
         ).apply { visibility = View.GONE }
 
@@ -265,7 +277,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.7"
+        }.getOrNull() ?: "0.0.8"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -293,6 +305,7 @@ class MainActivity : Activity() {
         handleShareIntent(intent)
         refreshTelemetry()
         refreshHudBanner()
+        if (!prefs.isLocked) maybeAutoCheckUpdate()
     }
 
     private fun applyPreferences() {
@@ -428,6 +441,13 @@ class MainActivity : Activity() {
         if (dashboardView.visibility == View.VISIBLE) dashboardView.refresh()
         if (prefs.isLocked && lockView.visibility != View.VISIBLE) {
             showLockScreen()
+        } else if (!prefs.isLocked) {
+            if (pendingInstallAfterPerm && packageManager.canRequestPackageInstalls()) {
+                pendingInstallAfterPerm = false
+                resumeVerifiedInstallAfterPerm()
+            } else {
+                maybeAutoCheckUpdate()
+            }
         }
         refreshTelemetry()
         refreshHudBanner()
@@ -596,6 +616,7 @@ class MainActivity : Activity() {
             presentSharePrompt(it)
         }
         if (!prefs.onboardingDone) showOnboarding()
+        maybeAutoCheckUpdate()
     }
 
     private fun engageLock() {
@@ -1344,6 +1365,130 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun maybeAutoCheckUpdate() {
+        if (prefs.isLocked || updateRunning || autoCheckRunning || destroyedFlag) return
+        val now = System.currentTimeMillis()
+        val last = prefs.lastUpdateCheckMs
+        if (last > 0L && (now - last) < AUTO_UPDATE_COOLDOWN_MS) return
+
+        autoCheckRunning = true
+        prefs.lastUpdateCheckMs = now
+        val appCtx = applicationContext
+        Thread {
+            try {
+                val outcome = ScarletUpdater.checkAndUpdate(
+                    context = appCtx,
+                    prefs = prefs,
+                    checkOnly = true,
+                    bypassCache = false,
+                    isCancelled = { destroyedFlag },
+                    onLog = { /* silent background check unless an update exists */ }
+                )
+                runOnUiThread {
+                    if (destroyedFlag) return@runOnUiThread
+                    when (outcome) {
+                        is ScarletUpdater.Result.UpdateAvailable -> {
+                            availableUpdateTag = outcome.version
+                            val sizeSuffix = outcome.sizeLabel.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: ""
+                            if (!prefs.isLocked) {
+                                terminalView.appendOutput(
+                                    "[update] ${outcome.version}$sizeSuffix available — type `update` (or open config)"
+                                )
+                            }
+                            if (configView.visibility == View.VISIBLE) configView.rebuild()
+                        }
+                        is ScarletUpdater.Result.UpToDate -> {
+                            availableUpdateTag = null
+                            if (configView.visibility == View.VISIBLE) configView.rebuild()
+                        }
+                        else -> Unit
+                    }
+                }
+            } finally {
+                autoCheckRunning = false
+            }
+        }.start()
+    }
+
+    private fun resumeVerifiedInstallAfterPerm() {
+        if (updateRunning || destroyedFlag) return
+        updateRunning = true
+        val appCtx = applicationContext
+        Thread {
+            try {
+                val cachedOutcome = ScarletUpdater.launchCachedApkIfVerified(appCtx, prefs)
+                if (cachedOutcome != null) {
+                    runOnUiThread {
+                        if (destroyedFlag) return@runOnUiThread
+                        when (cachedOutcome) {
+                            is ScarletUpdater.Result.InstalledLaunched -> {
+                                availableUpdateTag = null
+                                terminalView.appendOutput("resuming installer for ${cachedOutcome.version}...")
+                                if (configView.visibility == View.VISIBLE) configView.rebuild()
+                            }
+                            is ScarletUpdater.Result.Failed -> {
+                                terminalView.appendOutput("[err] ${cachedOutcome.reason}")
+                            }
+                            else -> Unit
+                        }
+                    }
+                    return@Thread
+                }
+                // Cache missing or expired — perform normal download & install on the same thread
+                runOnUiThread {
+                    if (!destroyedFlag) terminalView.appendOutput("checking github releases...")
+                }
+                val outcome = ScarletUpdater.checkAndUpdate(
+                    context = appCtx,
+                    prefs = prefs,
+                    checkOnly = false,
+                    bypassCache = false,
+                    isCancelled = { destroyedFlag },
+                    onLog = { line ->
+                        runOnUiThread {
+                            if (destroyedFlag) return@runOnUiThread
+                            if (line.startsWith("downloading [")) terminalView.replaceLastOutputLine(line)
+                            else terminalView.appendOutput(line)
+                        }
+                    }
+                )
+                handleUpdateOutcomeUi(outcome)
+            } finally {
+                updateRunning = false
+            }
+        }.start()
+    }
+
+    private fun handleUpdateOutcomeUi(outcome: ScarletUpdater.Result) {
+        runOnUiThread {
+            if (destroyedFlag) return@runOnUiThread
+            when (outcome) {
+                is ScarletUpdater.Result.UpdateAvailable -> {
+                    availableUpdateTag = outcome.version
+                    if (configView.visibility == View.VISIBLE) configView.rebuild()
+                }
+                is ScarletUpdater.Result.UpToDate -> {
+                    availableUpdateTag = null
+                    if (configView.visibility == View.VISIBLE) configView.rebuild()
+                }
+                is ScarletUpdater.Result.NeedsInstallPermission -> {
+                    pendingInstallAfterPerm = true
+                    availableUpdateTag = outcome.version
+                }
+                is ScarletUpdater.Result.InstalledLaunched -> {
+                    availableUpdateTag = null
+                    pendingInstallAfterPerm = false
+                    terminalView.appendOutput("launching installer for ${outcome.version}...")
+                    if (configView.visibility == View.VISIBLE) configView.rebuild()
+                }
+                is ScarletUpdater.Result.Failed -> {
+                    terminalView.appendOutput("[err] ${outcome.reason}")
+                }
+                is ScarletUpdater.Result.Cancelled -> Unit
+            }
+        }
+    }
+
     private fun startInAppUpdate(checkOnly: Boolean, bypassCache: Boolean) {
         if (updateRunning) {
             terminalView.appendOutput("[err] update already running...")
@@ -1368,9 +1513,7 @@ class MainActivity : Activity() {
                         }
                     }
                 )
-                if (outcome is ScarletUpdater.Result.Failed) {
-                    runOnUiThread { if (!destroyedFlag) terminalView.appendOutput("[err] ${outcome.reason}") }
-                }
+                handleUpdateOutcomeUi(outcome)
             } finally {
                 updateRunning = false
             }

@@ -187,9 +187,14 @@ class LockScreenView(
         iconRow.addView(camBtn)
         addView(iconRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // Built-in Scarlet Hacker Keyboard in LOCK mode (zero `-`/`SPACE`/`CTRL`/`TAB` traps)
+        // Built-in Scarlet Hacker Keyboard in LOCK mode (5-row zero-duplicate layout with real SPACE)
         imeView = ScarletImeView(context, object : ScarletImeView.KeyListener {
             override fun onText(text: String) {
+                if (text == " " && !targetString.contains(' ')) {
+                    hintView.text = "[no spaces in string]"
+                    hintView.setTextColor(ScarletPalette.TEXT_DIM)
+                    return
+                }
                 if (typedBuffer.length >= targetString.length) {
                     triggerErrorShake()
                     return
@@ -221,6 +226,7 @@ class LockScreenView(
                 }
             }
         }).apply {
+            isSystemPasswordMode = false
             mode = ScarletImeView.Mode.LOCK
         }
         addView(imeView, LayoutParams(LayoutParams.MATCH_PARENT, ScarletPalette.recommendedKeyboardHeightPx(context)))
@@ -420,7 +426,7 @@ class LockScreenView(
         )
 
         hintView.text = when {
-            hasError -> "[mismatch at char ${matchedLen + 1} — DEL or CLR]"
+            hasError -> "[mismatch at char ${matchedLen + 1} — BKSP or CLR]"
             failedSubmitCount >= 3 -> "[keep typing exact chars • triple-tap top bar to exit]"
             else -> "[clipboard disabled  •  autocorrect off]"
         }

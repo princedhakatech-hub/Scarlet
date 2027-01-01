@@ -18,13 +18,15 @@ import kotlin.math.roundToInt
  * Reused BOTH embedded inside Scarlet (instant mockup fidelity out of the box)
  * and inside ScarletImeService (system-wide across Termux & other apps).
  *
- * Plan 1 upgrades:
- * - Zero dead `-`/`SPACE`/`CTRL`/`TAB` keys in LOCK mode (clean CLR, SHFT, CAPS, DEL)
- * - Fixed `sideInset` bug (indents ONLY `asdfghjkl`, never 9-key SHELL/CODE utility rows)
+ * v0.0.8 upgrades:
+ * - Zero duplicate keys across every mode & symbol page (LOCK, LOCK+password, SHELL, CODE, SYM1, SYM2)
+ * - Clean 5-row Mode.LOCK with taller thumb-friendly keys + real visible SPACE key
+ * - Password-safe `isSystemPasswordMode` toggle (swaps CLR -> SYM so system passwords support symbols)
+ * - Renamed cryptic `[____]` to crisp visible `SPACE` (keeping horizontal trackpad cursor scrub)
+ * - Fixed `sideInset` bug (indents ONLY `asdfghjkl`, never utility rows)
  * - Multi-touch pointerId tracking for fast rolling two-thumb typing
- * - Hold-to-repeat on BKSP/DEL & arrow keys (`←`, `→`, `↑`, `↓`)
+ * - Hold-to-repeat on BKSP & arrow keys (`←`, `→`, `↑`, `↓`)
  * - Double-tap SHFT for CAPS lock + true-case legends in LOCK mode
- * - Horizontal spacebar trackpad cursor scrubbing in SHELL/CODE modes (disabled in LOCK)
  * - Integer-snapped crisp 1px borders + zero-allocation `onDraw()`
  */
 class ScarletImeView(
@@ -82,6 +84,16 @@ class ScarletImeView(
         set(value) {
             if (field == value) return
             field = value
+            rebuildKeys()
+            invalidate()
+        }
+
+    /** True when ScarletImeService serves a system password field (enables SYM cycling in LOCK mode). */
+    var isSystemPasswordMode: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value && mode == Mode.LOCK) symPage = 0
             rebuildKeys()
             invalidate()
         }
@@ -207,13 +219,62 @@ class ScarletImeView(
             else -> "SHFT"
         }
 
-        val utilRow = when (mode) {
-            Mode.LOCK -> listOf(
-                KeySpec("CLR", "SPECIAL:ESC", 1.35f),
-                KeySpec(shiftLabel, "SHIFT", 1.35f),
-                KeySpec(if (capsLock) "CAPS*" else "CAPS", "CAPS", 1.35f),
-                KeySpec("DEL", "BKSP", 1.35f)
+        val numRow = "1234567890".map { ch -> KeySpec(ch.toString(), ch.toString(), 1f) }
+
+        val enterText = enterLabelOverride ?: when (mode) {
+            Mode.LOCK -> "UNLK"
+            Mode.CODE -> "EXEC"
+            Mode.SHELL -> "RET"
+        }
+
+        // Clean 5-row Mode.LOCK: zero duplicate keys, taller thumb-friendly keys, real SPACE key!
+        if (mode == Mode.LOCK) {
+            val activeSym = if (isSystemPasswordMode) symPage else 0
+            val r1 = when (activeSym) {
+                1 -> listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")").map { KeySpec(it, it, 1f) }
+                2 -> listOf("`", "~", "|", "<", ">", "+", "-", "_", "=", "\\").map { KeySpec(it, it, 1f) }
+                else -> "qwertyuiop".map { letterSpec(it) }
+            }
+            val r2 = when (activeSym) {
+                1 -> listOf("-", "_", "=", "+", "[", "]", "{", "}", "\\", "/").map { KeySpec(it, it, 1f) }
+                2 -> listOf(";", ":", "'", "\"", "?", "!", ",", ".", "/", "*").map { KeySpec(it, it, 1f) }
+                else -> "asdfghjkl".map { letterSpec(it) }
+            }
+            val r3Center = when (activeSym) {
+                1 -> listOf(":", ";", "'", "\"", ",", ".", "?").map { KeySpec(it, it, 1f) }
+                2 -> listOf("(", ")", "{", "}", "[", "]", "&").map { KeySpec(it, it, 1f) }
+                else -> "zxcvbnm".map { letterSpec(it) }
+            }
+            val r3 = listOf(KeySpec(shiftLabel, "SHIFT", 1.48f)) +
+                r3Center +
+                listOf(KeySpec("BKSP", "BKSP", 1.48f))
+
+            val leftAction = if (isSystemPasswordMode) {
+                val symLbl = when (activeSym) {
+                    1 -> "SY2"
+                    2 -> "ABC"
+                    else -> "SYM"
+                }
+                KeySpec(symLbl, "SYM", 1.4f)
+            } else {
+                KeySpec("CLR", "SPECIAL:ESC", 1.4f)
+            }
+
+            val r4 = listOf(
+                leftAction,
+                KeySpec("SPACE", " ", 3.4f),
+                KeySpec(enterText, "ENTER", 1.6f)
             )
+            return listOf(
+                RowSpec(0.98f, numRow, insetHomeRow = false),
+                RowSpec(1.04f, r1, insetHomeRow = false),
+                RowSpec(1.04f, r2, insetHomeRow = activeSym == 0),
+                RowSpec(1.04f, r3, insetHomeRow = false),
+                RowSpec(1.08f, r4, insetHomeRow = false)
+            )
+        }
+
+        val utilRow = when (mode) {
             Mode.SHELL -> listOf(
                 KeySpec(if (showModeCycleKey) "KB" else "ESC", if (showModeCycleKey) "SPECIAL:KB_CYCLE" else "SPECIAL:ESC", 1.05f),
                 KeySpec("TAB", "SPECIAL:TAB", 1.05f),
@@ -238,59 +299,56 @@ class ScarletImeView(
                 KeySpec("→", "SPECIAL:RIGHT", 0.86f),
                 KeySpec("=", "=", 0.82f)
             )
+            Mode.LOCK -> emptyList()
         }
 
-        val numRow = "1234567890".map { ch -> KeySpec(ch.toString(), ch.toString(), 1f) }
-
-        val r1 = when (symPage) {
-            1 -> listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")").map { KeySpec(it, it, 1f) }
-            2 -> listOf("`", "~", "\\", "|", "<", ">", "+", "-", "_", "=").map { KeySpec(it, it, 1f) }
-            else -> "qwertyuiop".map { letterSpec(it) }
+        val r1 = when {
+            symPage == 0 -> "qwertyuiop".map { letterSpec(it) }
+            mode == Mode.CODE && symPage == 2 ->
+                listOf("`", "~", "\\", "|", "<", ">", "+", "-", "_", "/").map { KeySpec(it, it, 1f) }
+            mode == Mode.SHELL && symPage == 2 ->
+                listOf("`", "~", "\\", "<", "+", "-", "_", "=", "'", "\"").map { KeySpec(it, it, 1f) }
+            else -> listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")").map { KeySpec(it, it, 1f) }
         }
 
-        val r2 = when (symPage) {
-            1 -> listOf("-", "_", "=", "+", "[", "]", "{", "}", "\\", "/").map { KeySpec(it, it, 1f) }
-            2 -> listOf(";", ":", "'", "\"", "?", "!", ",", ".", "/", "*").map { KeySpec(it, it, 1f) }
-            else -> "asdfghjkl".map { letterSpec(it) }
+        val r2 = when {
+            symPage == 0 -> "asdfghjkl".map { letterSpec(it) }
+            mode == Mode.CODE && symPage == 1 ->
+                listOf("-", "_", "+", "\\", "/", "|", "~", "`").map { KeySpec(it, it, 1.25f) }
+            mode == Mode.CODE && symPage == 2 ->
+                listOf(";", ":", "?", "!", "#", "$", "%", "^").map { KeySpec(it, it, 1.25f) }
+            mode == Mode.SHELL && symPage == 1 ->
+                listOf("-", "_", "=", "+", "[", "]", "{", "}", "\\", "~").map { KeySpec(it, it, 1f) }
+            else -> listOf(";", ":", "?", "!", "#", "$", "%", "^", "&", "*").map { KeySpec(it, it, 1f) }
         }
 
-        val r3Center = when (symPage) {
-            1 -> listOf(":", ";", "'", "\"", "<", ">", "?").map { KeySpec(it, it, 1f) }
-            2 -> listOf("(", ")", "{", "}", "[", "]", "&").map { KeySpec(it, it, 1f) }
-            else -> "zxcvbnm".map { letterSpec(it) }
+        val r3Center = when {
+            symPage == 0 -> "zxcvbnm".map { letterSpec(it) }
+            mode == Mode.CODE && symPage == 1 ->
+                listOf(":", ";", "'", "\"", "<", ">", "?").map { KeySpec(it, it, 1f) }
+            mode == Mode.CODE && symPage == 2 ->
+                listOf("(", ")", "&", "*", "'", "\"", "@").map { KeySpec(it, it, 1f) }
+            mode == Mode.SHELL && symPage == 1 ->
+                listOf(":", ";", "'", "\"", "<", "`", "?").map { KeySpec(it, it, 1f) }
+            else -> listOf("(", ")", "{", "}", "[", "]", "@").map { KeySpec(it, it, 1f) }
         }
 
         val r3 = listOf(KeySpec(shiftLabel, "SHIFT", 1.48f)) +
             r3Center +
             listOf(KeySpec("BKSP", "BKSP", 1.48f))
 
-        val enterText = enterLabelOverride ?: when (mode) {
-            Mode.LOCK -> "UNLK"
-            Mode.CODE -> "EXEC"
-            Mode.SHELL -> "RET"
+        val symLbl = when (symPage) {
+            1 -> "SY2"
+            2 -> "ABC"
+            else -> "SYM"
         }
-
-        val r4 = if (mode == Mode.LOCK) {
-            // No SPACE or '-' trap on Lock Screen! Clean focused action bar.
-            listOf(
-                KeySpec("ESC / CLR", "SPECIAL:ESC", 2.2f),
-                KeySpec("DEL", "BKSP", 1.6f),
-                KeySpec(enterText, "ENTER", 2.2f)
-            )
-        } else {
-            val symLbl = when (symPage) {
-                1 -> "SY2"
-                2 -> "ABC"
-                else -> "SYM"
-            }
-            listOf(
-                KeySpec(symLbl, "SYM", 1.25f),
-                KeySpec(",", ",", 0.88f),
-                KeySpec("[____]", " ", 3.72f),
-                KeySpec(".", ".", 0.88f),
-                KeySpec(enterText, "ENTER", 1.62f)
-            )
-        }
+        val r4 = listOf(
+            KeySpec(symLbl, "SYM", 1.25f),
+            KeySpec(",", ",", 0.88f),
+            KeySpec("SPACE", " ", 3.72f),
+            KeySpec(".", ".", 0.88f),
+            KeySpec(enterText, "ENTER", 1.62f)
+        )
 
         val insetHome = symPage == 0 // Only true `asdfghjkl` row gets staggered inset!
         return listOf(
@@ -346,8 +404,9 @@ class ScarletImeView(
                     (spec.output == "SYM" && symPage != 0)
 
                 val ts = when {
-                    spec.label.length >= 6 && spec.label != "[____]" -> tinyTextSizePx
-                    spec.label.length > 2 && spec.label != "[____]" -> smallTextSizePx
+                    spec.output == " " -> smallTextSizePx
+                    spec.label.length >= 6 -> tinyTextSizePx
+                    spec.label.length > 2 -> smallTextSizePx
                     else -> baseTextSizePx
                 }
                 metricProbe.textSize = ts
@@ -405,7 +464,7 @@ class ScarletImeView(
 
             textPaint.color = when {
                 k.isAccent || pressed || k.isLit -> ScarletPalette.TEXT_MAIN
-                k.isSpecial && k.label != "[____]" -> ScarletPalette.TEXT_OK
+                k.isSpecial && k.output != " " -> ScarletPalette.TEXT_OK
                 else -> ScarletPalette.SCARLET_BRIGHT
             }
             textPaint.textSize = k.textSize

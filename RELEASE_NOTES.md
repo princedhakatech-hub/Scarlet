@@ -1,10 +1,8 @@
-# SCARLET v0.0.7 — 9 Bug Fixes from Independent Audit
+# SCARLET v0.0.8 — Keyboard Overhaul & Auto-Update Fix
 
-- Fixed `.scar` script self-recursion stack-overflow risk with global `activeScriptDepth` cap (`MAX_SCRIPT_DEPTH = 4`) and fixed `$ab` vs `$a` variable prefix collision via regex interpolation
-- Fixed `notif clear <id>` index mismatch by assigning sequential IDs post-filter and caching a thread-safe `id -> key` snapshot
-- Fixed Share Sheet silently dropping `"text/plain; charset=utf-8"` intents (`startsWith("text/plain")`)
-- Requested SOS location permission proactively on `sos set <num>` so GPS coordinates are ready before an actual emergency
-- Added Android 14/15 SELinux W^X (`EACCES`) diagnostic guidance in `ScarletShizuku.kt`
-- Wired `config` Control Center's backup button to full SAF `export` (`scarlet-backup.json`) and capped imported notes/scripts at 100 entries each
-- Fixed `ScarletOnboardingView` custom `locklen` cycling + added dedicated Step 5 auto-relock row; added dirty-exit confirmation & cursor auto-scroll in `ScarletEditorView`
-- Re-tinted `ScarletQrOverlayView` caption on theme switches, updated fallback version strings to `0.0.7`, and added WhatsApp country-code tip
+- Redesigned `Mode.LOCK` keyboard into a clean 5-row layout with zero duplicate keys, taller thumb-friendly keys, and a real visible `SPACE` key (`CLR` on Scarlet's lock screen; `SYM` symbol cycling on system password fields)
+- Eliminated duplicate keys across all `SHELL` / `CODE` / `SYM1` / `SYM2` layouts and renamed cryptic `[____]` spacebar label to `SPACE` (keeping horizontal cursor trackpad scrub)
+- Added quiet background auto-update check on launch, unlock, and resume (5-minute ETag cooldown) with `[update] vX.Y.Z available` notice in console
+- Added one-tap `check update` / `[UPDATE -> vX.Y.Z]` row inside `config` Control Center
+- Auto-resumes verified cached APK installation immediately after granting `Install unknown apps` permission, with `Intent.ACTION_INSTALL_PACKAGE` fallback
+- Fixed `Signing Cert SHA-256` extraction in `.github/workflows/release.yml` and added strict 64-hex validation
