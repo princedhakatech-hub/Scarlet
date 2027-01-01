@@ -1,5 +1,5 @@
 Package {
     name: "scarlet_core"
-    version: "0.0.8"
+    version: "0.0.9"
     ffi: Ffi { symbols: ["scarlet_*"] }
 }

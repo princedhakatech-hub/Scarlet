@@ -28,6 +28,11 @@ object ScarletBackup {
         root.put("vol_ctrl", prefs.volCtrlEnabled)
         root.put("pinned_hud", prefs.pinnedHudText)
         root.put("sos_number", prefs.sosNumber)
+        root.put("default_pay_pkg", prefs.defaultPayPkg)
+
+        val gatedArr = org.json.JSONArray()
+        for (pkg in prefs.getGatedPackages().sorted()) gatedArr.put(pkg)
+        root.put("gated_packages", gatedArr)
 
         val aliasesObj = JSONObject()
         for ((k, v) in prefs.getAliases()) aliasesObj.put(k, v)
@@ -72,8 +77,8 @@ object ScarletBackup {
             prefs.regenerateChallenge()
         }
         if (root.has("relock")) {
-            val r = root.optString("relock", "screen")
-            if (r in setOf("screen", "5m", "15m", "30m", "off")) prefs.relockPolicy = r
+            val r = root.optString("relock", "gate")
+            if (r in setOf("gate", "screen-strict", "screen", "5m", "15m", "30m", "off")) prefs.relockPolicy = r
         }
         if (root.has("preview_bar")) prefs.previewBarEnabled = root.optBoolean("preview_bar", true)
         if (root.has("zen")) prefs.zenMode = root.optBoolean("zen", false)
@@ -81,6 +86,15 @@ object ScarletBackup {
         if (root.has("vol_ctrl")) prefs.volCtrlEnabled = root.optBoolean("vol_ctrl", true)
         if (root.has("pinned_hud")) prefs.pinnedHudText = root.optString("pinned_hud", "")
         if (root.has("sos_number")) prefs.sosNumber = root.optString("sos_number", "")
+        if (root.has("default_pay_pkg")) prefs.defaultPayPkg = root.optString("default_pay_pkg", "")
+        root.optJSONArray("gated_packages")?.let { arr ->
+            val restored = mutableSetOf<String>()
+            for (i in 0 until minOf(arr.length(), 100)) {
+                val p = arr.optString(i, "").trim()
+                if (p.isNotEmpty() && p.contains('.') && !p.contains(' ')) restored.add(p)
+            }
+            prefs.saveGatedPackages(restored)
+        }
 
         var restoredAliases = 0
         root.optJSONObject("aliases")?.let { obj ->

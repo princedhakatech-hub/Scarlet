@@ -1,8 +1,7 @@
-# SCARLET v0.0.8 — Keyboard Overhaul & Auto-Update Fix
+# SCARLET v0.0.9 — Inverted App-Gate, Dual Icons, UPI Pay & Direct-Reply
 
-- Redesigned `Mode.LOCK` keyboard into a clean 5-row layout with zero duplicate keys, taller thumb-friendly keys, and a real visible `SPACE` key (`CLR` on Scarlet's lock screen; `SYM` symbol cycling on system password fields)
-- Eliminated duplicate keys across all `SHELL` / `CODE` / `SYM1` / `SYM2` layouts and renamed cryptic `[____]` spacebar label to `SPACE` (keeping horizontal cursor trackpad scrub)
-- Added quiet background auto-update check on launch, unlock, and resume (5-minute ETag cooldown) with `[update] vX.Y.Z available` notice in console
-- Added one-tap `check update` / `[UPDATE -> vX.Y.Z]` row inside `config` Control Center
-- Auto-resumes verified cached APK installation immediately after granting `Install unknown apps` permission, with `Intent.ACTION_INSTALL_PACKAGE` fallback
-- Fixed `Signing Cert SHA-256` extraction in `.github/workflows/release.yml` and added strict 64-hex validation
+- **Inverted App-Gate Lock:** Unlocking your phone now lands directly inside Scarlet's command shell (`Concept B`), ready immediately (`relockPolicy = "gate"`, `isLocked = false` on fresh install/upgrade). The painful case-sensitive string (`Concept A`) triggers **only** when opening gated distracting apps (default: Instagram, YouTube, X/Twitter, Facebook, Reddit, Snapchat), exiting via `normal`/`home`, or running manual `lock`. Manage anytime with `gate <app>`, `allow <app>`, and `gates`.
+- **Dual-Screen `PHONE` & `CAM` Icons:** Crisp compact `36dp` chamfered scarlet `PHONE` (left) & `CAM` (right) outline buttons now flank the bottom hint row directly above the keyboard on the main unlocked shell **and** remain on the gate/lock screen.
+- **UPI Payments & QR Scanner:** Added `pay`, `gpay`, `phonepe`, `bharatpe`, `paytm`, `bhim`, `pay set <app>`, `pay <upi@id> [amount] [note]` (official `upi://pay` chooser intent — zero PIN/OTP/password capture, never saved to history or backups), and `scan` / `qr scan`.
+- **WhatsApp / Messaging Direct-Reply:** Added `msgs` shortcut (filtering unread WhatsApp, Telegram, SMS, Signal, Gmail notifications with `[R]` reply indicator) and `reply <id> <text>` powered by Android's official `RemoteInput` API strictly in RAM (zero disk logging, reply bodies redacted from history).
+- **Backup & Config Sync:** Export/import `gated_packages` & `default_pay_pkg` via SAF backup (lock string, payments, and replies strictly excluded). Preserves the `v0.0.8` zero-duplicate keyboard with real `SPACE` key.

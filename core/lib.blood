@@ -50,6 +50,11 @@ namespace scarlet_core
 //  42 = ACTION_VOICE           (launch Android RecognizerIntent speech-to-command)
 //  43 = ACTION_SHIZUKU         (payload: shell command for Shizuku/rish)
 //  44 = ACTION_SOS             (payload: "trigger"|"set <num>"|"status")
+//  45 = ACTION_PAY             (payload: "open"|"gpay"|"phonepe"|"bharatpe"|"paytm"|"bhim"|"set <app>"|"<upi> [amt] [note]")
+//  46 = ACTION_SCAN            (QR payment scanner)
+//  47 = ACTION_REPLY           (payload: "<id> <text>" via official RemoteInput)
+//  48 = ACTION_NORMAL          (gated exit to normal launcher / home picker)
+//  49 = ACTION_GATE            (payload: "list"|"gate <app>"|"allow <app>")
 
 const MAX_INPUT_BYTES: u64 = 256u64
 const MAX_PROGRESS_IDX: u64 = 0x7FFF_FFFFu64
@@ -140,7 +145,7 @@ fn pack(action: u64, src: [u8], mut out: [u8]) -> u64 {
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.8", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.9", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
@@ -191,7 +196,7 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
             return pack(6u64, "", mut out)
         }
         if eq_bytes_ci(tok1, "help") || eq_bytes_ci(tok1, "?") {
-            return pack(0u64, "cmds: camera, dialer, open <app>, info <app>, apps, torch [on|off], config, tab [new|next|close], theme [name], note [name], = <expr>, hud <text|clear>, timer <min>, drawer, setup, stats, diag, settings [home], lock, locklen, relock, update, sysinfo, clear", mut out)
+            return pack(0u64, "cmds: camera, dialer, open <app>, gate/allow/gates, normal, pay/gpay/phonepe/scan, msgs, reply <id> <msg>, notif, wa/sms/call, config, tab, theme, note, = <expr>, hud, timer, lock, update, help", mut out)
         }
         if eq_bytes_ci(tok1, "config") || eq_bytes_ci(tok1, "cfg") {
             return pack(22u64, "", mut out)
@@ -243,6 +248,42 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         }
         if eq_bytes_ci(tok1, "notif") {
             return pack(41u64, "list", mut out)
+        }
+        if eq_bytes_ci(tok1, "msgs") || eq_bytes_ci(tok1, "msg") {
+            return pack(41u64, "__msgs__", mut out)
+        }
+        if eq_bytes_ci(tok1, "reply") {
+            return pack(8u64, "usage: reply <id> <text>", mut out)
+        }
+        if eq_bytes_ci(tok1, "pay") {
+            return pack(45u64, "open", mut out)
+        }
+        if eq_bytes_ci(tok1, "gpay") {
+            return pack(45u64, "gpay", mut out)
+        }
+        if eq_bytes_ci(tok1, "phonepe") {
+            return pack(45u64, "phonepe", mut out)
+        }
+        if eq_bytes_ci(tok1, "bharatpe") {
+            return pack(45u64, "bharatpe", mut out)
+        }
+        if eq_bytes_ci(tok1, "paytm") {
+            return pack(45u64, "paytm", mut out)
+        }
+        if eq_bytes_ci(tok1, "bhim") {
+            return pack(45u64, "bhim", mut out)
+        }
+        if eq_bytes_ci(tok1, "scan") {
+            return pack(46u64, "", mut out)
+        }
+        if eq_bytes_ci(tok1, "normal") || eq_bytes_ci(tok1, "home") {
+            return pack(48u64, "", mut out)
+        }
+        if eq_bytes_ci(tok1, "gates") || eq_bytes_ci(tok1, "gate") {
+            return pack(49u64, "list", mut out)
+        }
+        if eq_bytes_ci(tok1, "allow") {
+            return pack(8u64, "usage: allow <app>", mut out)
         }
         if eq_bytes_ci(tok1, "voice") || eq_bytes_ci(tok1, "mic") {
             return pack(42u64, "", mut out)
@@ -394,7 +435,25 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         return pack(33u64, cmd, mut out)
     }
     if eq_bytes_ci(tok1, "qr") {
+        if rest2.len() == 0u64 && eq_bytes_ci(tok2, "scan") {
+            return pack(46u64, "", mut out)
+        }
         return pack(34u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "pay") {
+        return pack(45u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "reply") {
+        return pack(47u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "gate") {
+        if rest2.len() == 0u64 && eq_bytes_ci(tok2, "list") {
+            return pack(49u64, "list", mut out)
+        }
+        return pack(49u64, cmd, mut out)
+    }
+    if eq_bytes_ci(tok1, "allow") {
+        return pack(49u64, cmd, mut out)
     }
     if eq_bytes_ci(tok1, "script") {
         return pack(36u64, rest1, mut out)
@@ -467,13 +526,15 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
     }
     if eq_bytes_ci(tok1, "relock") {
         if rest2.len() == 0u64 {
+            if eq_bytes_ci(tok2, "gate") { return pack(17u64, "gate", mut out) }
+            if eq_bytes_ci(tok2, "screen-strict") { return pack(17u64, "screen-strict", mut out) }
             if eq_bytes_ci(tok2, "screen") { return pack(17u64, "screen", mut out) }
             if eq_bytes_ci(tok2, "off") { return pack(17u64, "off", mut out) }
             if eq_bytes_ci(tok2, "5m") { return pack(17u64, "5m", mut out) }
             if eq_bytes_ci(tok2, "15m") { return pack(17u64, "15m", mut out) }
             if eq_bytes_ci(tok2, "30m") { return pack(17u64, "30m", mut out) }
         }
-        return pack(8u64, "usage: relock screen|5m|15m|30m|off", mut out)
+        return pack(8u64, "usage: relock gate|screen-strict|screen|5m|15m|30m|off", mut out)
     }
     if eq_bytes_ci(tok1, "update") {
         if eq_bytes_ci(tok2, "check") {
@@ -583,6 +644,24 @@ test "open preserves payload casing and locklen validates bounds" {
     assert (scarlet_route("voice", mut out) >> 32u64) == 42u64
     assert (scarlet_route("sh id", mut out) >> 32u64) == 43u64
     assert (scarlet_route("sos", mut out) >> 32u64) == 44u64
+    assert (scarlet_route("pay", mut out) >> 32u64) == 45u64
+    assert (scarlet_route("gpay", mut out) >> 32u64) == 45u64
+    assert (scarlet_route("phonepe", mut out) >> 32u64) == 45u64
+    assert (scarlet_route("bharatpe", mut out) >> 32u64) == 45u64
+    assert (scarlet_route("paytm", mut out) >> 32u64) == 45u64
+    assert (scarlet_route("bhim", mut out) >> 32u64) == 45u64
+    assert (scarlet_route("pay test@okaxis 10", mut out) >> 32u64) == 45u64
+    assert (scarlet_route("scan", mut out) >> 32u64) == 46u64
+    assert (scarlet_route("qr scan", mut out) >> 32u64) == 46u64
+    assert (scarlet_route("msgs", mut out) >> 32u64) == 41u64
+    assert (scarlet_route("reply 1 ok", mut out) >> 32u64) == 47u64
+    assert (scarlet_route("normal", mut out) >> 32u64) == 48u64
+    assert (scarlet_route("home", mut out) >> 32u64) == 48u64
+    assert (scarlet_route("gates", mut out) >> 32u64) == 49u64
+    assert (scarlet_route("gate instagram", mut out) >> 32u64) == 49u64
+    assert (scarlet_route("allow instagram", mut out) >> 32u64) == 49u64
+    assert (scarlet_route("relock gate", mut out) >> 32u64) == 17u64
+    assert (scarlet_route("relock screen-strict", mut out) >> 32u64) == 17u64
 }
 
 test "lock checker is case sensitive and rejects empty target" {

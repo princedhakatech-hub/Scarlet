@@ -45,6 +45,12 @@ class MainActivity : Activity() {
     private var pendingContacts: List<ContactEntry> = emptyList()
     private var pendingContactMsg: String = ""
     private var pendingMode: String = "open"
+    private sealed class PendingGate {
+        data class LaunchApp(val app: InstalledApp) : PendingGate()
+        data object NormalHome : PendingGate()
+    }
+
+    private var pendingGateAction: PendingGate? = null
     private var pendingShareText: String? = null
     private var pendingConfirmCmd: String? = null
     private var pendingPermRetry: Triple<String, String, String>? = null
@@ -71,15 +77,20 @@ class MainActivity : Activity() {
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_SCREEN_OFF && prefs.relockPolicy == "screen") {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF &&
+                (prefs.relockPolicy == "screen" || prefs.relockPolicy == "screen-strict")
+            ) {
+                pendingGateAction = null
                 prefs.isLocked = true
             }
         }
     }
 
+    private fun isLockVisible(): Boolean = prefs.isLocked || pendingGateAction != null
+
     private val blinkTask = object : Runnable {
         override fun run() {
-            if (prefs.isLocked) lockView.toggleCursorBlink()
+            if (isLockVisible()) lockView.toggleCursorBlink()
             else if (terminalView.visibility == View.VISIBLE) terminalView.toggleCursorBlink()
             handler.postDelayed(this, 530L)
         }
@@ -164,9 +175,29 @@ class MainActivity : Activity() {
         lockView = LockScreenView(
             context = this,
             onUnlock = { unlockToShell() },
-            onQuickPhone = { actions.launchDialer() },
-            onQuickCamera = { actions.launchCamera() },
-            onStatusTripleTap = { actions.openHomeSettings() }
+            onQuickPhone = {
+                if (pendingGateAction != null) {
+                    pendingGateAction = null
+                    showTerminalUnlocked()
+                }
+                if (!actions.launchDialer()) terminalView.appendOutput("[err] dialer unavailable")
+            },
+            onQuickCamera = {
+                if (pendingGateAction != null) {
+                    pendingGateAction = null
+                    showTerminalUnlocked()
+                }
+                if (!actions.launchCamera()) terminalView.appendOutput("[err] camera unavailable")
+            },
+            onStatusTripleTap = {
+                if (pendingGateAction != null) {
+                    pendingGateAction = null
+                    showTerminalUnlocked()
+                    terminalView.appendOutput("gate cancelled")
+                } else {
+                    actions.openHomeSettings()
+                }
+            }
         )
 
         terminalView = TerminalView(
@@ -185,7 +216,13 @@ class MainActivity : Activity() {
                 historyCursor = history.size
             },
             onOpenDrawer = { openDrawer() },
-            onSessionShortcut = { action -> handleTabCommand(action) }
+            onSessionShortcut = { action -> handleTabCommand(action) },
+            onQuickPhone = {
+                if (!actions.launchDialer()) terminalView.appendOutput("[err] dialer unavailable")
+            },
+            onQuickCamera = {
+                if (!actions.launchCamera()) terminalView.appendOutput("[err] camera unavailable")
+            }
         )
 
         configView = ScarletConfigView(
@@ -215,6 +252,7 @@ class MainActivity : Activity() {
                     startInAppUpdate(checkOnly = true, bypassCache = true)
                 }
             },
+            onShowGates = { handleGateCommand("list") },
             onClose = { closeOverlays() }
         ).apply { visibility = View.GONE }
 
@@ -277,7 +315,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.8"
+        }.getOrNull() ?: "0.0.9"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -328,6 +366,10 @@ class MainActivity : Activity() {
         if (prefs.isLocked) {
             showLockScreen()
         } else {
+            if (pendingGateAction != null) {
+                pendingGateAction = null
+                showTerminalUnlocked()
+            }
             closeOverlays()
         }
         handleShareIntent(intent)
@@ -339,7 +381,7 @@ class MainActivity : Activity() {
         val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() } ?: return
         intent.action = Intent.ACTION_MAIN
         // Strict Lock Screen isolation: never leak or surface shared content while locked!
-        if (prefs.isLocked) {
+        if (isLockVisible()) {
             queuedLockedShare = shared
             return
         }
@@ -441,7 +483,7 @@ class MainActivity : Activity() {
         if (dashboardView.visibility == View.VISIBLE) dashboardView.refresh()
         if (prefs.isLocked && lockView.visibility != View.VISIBLE) {
             showLockScreen()
-        } else if (!prefs.isLocked) {
+        } else if (!isLockVisible()) {
             if (pendingInstallAfterPerm && packageManager.canRequestPackageInstalls()) {
                 pendingInstallAfterPerm = false
                 resumeVerifiedInstallAfterPerm()
@@ -479,7 +521,7 @@ class MainActivity : Activity() {
 
     /** Termux-style hardware Volume Down = one-shot CTRL (yields to media volume when playing audio!). */
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (!prefs.isLocked && prefs.volCtrlEnabled && keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+        if (!isLockVisible() && prefs.volCtrlEnabled && keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (am?.isMusicActive != true && terminalView.visibility == View.VISIBLE) {
                 terminalView.imeView.armCtrlOneShot()
@@ -490,7 +532,13 @@ class MainActivity : Activity() {
     }
 
     private fun handleOverlayBack() {
-        if (!prefs.isLocked && hasOpenOverlay()) {
+        if (pendingGateAction != null && !prefs.isLocked) {
+            pendingGateAction = null
+            showTerminalUnlocked()
+            terminalView.appendOutput("gate cancelled")
+            return
+        }
+        if (!isLockVisible() && hasOpenOverlay()) {
             closeOverlays()
         }
     }
@@ -519,35 +567,35 @@ class MainActivity : Activity() {
     }
 
     private fun openConfig() {
-        if (prefs.isLocked) return
+        if (isLockVisible()) return
         closeOverlays()
         configView.rebuild()
         configView.visibility = View.VISIBLE
     }
 
     private fun openEditor(name: String) {
-        if (prefs.isLocked) return
+        if (isLockVisible()) return
         closeOverlays()
         editorView.openFile(name)
         editorView.visibility = View.VISIBLE
     }
 
     private fun showOnboarding() {
-        if (prefs.isLocked) return
+        if (isLockVisible()) return
         closeOverlays()
         onboardingView.refresh()
         onboardingView.visibility = View.VISIBLE
     }
 
     private fun openDashboard() {
-        if (prefs.isLocked) return
+        if (isLockVisible()) return
         closeOverlays()
         dashboardView.refresh()
         dashboardView.visibility = View.VISIBLE
     }
 
     private fun openDrawer() {
-        if (prefs.isLocked) return
+        if (isLockVisible()) return
         drawerView.populate(sessions.size, activeSessionIdx)
         drawerView.visibility = View.VISIBLE
     }
@@ -566,12 +614,33 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showLockScreen() {
+    private fun showLockScreen(title: String = "SCARLET :: LOCKED", purpose: String? = null) {
         closeOverlays()
         clearPendingMatches()
-        lockView.setChallenge(prefs.getOrCreateChallenge())
+        lockView.setChallenge(prefs.getOrCreateChallenge(), title = title, purpose = purpose)
         lockView.visibility = View.VISIBLE
         terminalView.visibility = View.GONE
+    }
+
+    private fun showTerminalUnlocked() {
+        lockView.visibility = View.GONE
+        terminalView.visibility = View.VISIBLE
+    }
+
+    private fun promptGate(gate: PendingGate, purpose: String) {
+        pendingGateAction = gate
+        showLockScreen(title = "SCARLET :: GATE", purpose = purpose)
+    }
+
+    private fun launchAppWithGateCheck(app: InstalledApp) {
+        if (app.packageName in prefs.getGatedPackages()) {
+            promptGate(
+                PendingGate.LaunchApp(app),
+                "UNLOCK TO OPEN: ${app.label.lowercase(Locale.ROOT)}"
+            )
+            return
+        }
+        handleOpenResult(actions.launchApp(app), "open")
     }
 
     private fun refreshTelemetry() {
@@ -600,17 +669,30 @@ class MainActivity : Activity() {
     }
 
     private fun unlockToShell() {
+        val gate = pendingGateAction
+        pendingGateAction = null
         prefs.isLocked = false
         prefs.lastUnlockEpochMs = System.currentTimeMillis()
         prefs.unlockCount = prefs.unlockCount + 1
         prefs.regenerateChallenge()
         terminalView.alpha = if (ScarletPalette.animationsEnabled(this)) 0f else 1f
-        lockView.visibility = View.GONE
-        terminalView.visibility = View.VISIBLE
+        showTerminalUnlocked()
         if (ScarletPalette.animationsEnabled(this)) {
             terminalView.animate().alpha(1f).setDuration(120L).start()
         }
-        terminalView.appendOutput("[ok] unlocked (#${prefs.unlockCount})")
+        when (gate) {
+            is PendingGate.LaunchApp -> {
+                terminalView.appendOutput("[ok] gate unlocked — launching ${gate.app.label.lowercase(Locale.ROOT)}...")
+                handleOpenResult(actions.launchApp(gate.app), "open")
+            }
+            is PendingGate.NormalHome -> {
+                terminalView.appendOutput("[ok] gate unlocked — opening launcher picker...")
+                if (!actions.openHomeSettings()) terminalView.appendOutput("[err] home picker unavailable")
+            }
+            null -> {
+                terminalView.appendOutput("[ok] unlocked (#${prefs.unlockCount})")
+            }
+        }
         queuedLockedShare?.let {
             queuedLockedShare = null
             presentSharePrompt(it)
@@ -622,8 +704,9 @@ class MainActivity : Activity() {
     private fun engageLock() {
         closeOverlays()
         clearPendingMatches()
+        pendingGateAction = null
         prefs.isLocked = true
-        lockView.setChallenge(prefs.getOrCreateChallenge())
+        lockView.setChallenge(prefs.getOrCreateChallenge(), title = "SCARLET :: LOCKED", purpose = null)
         lockView.alpha = if (ScarletPalette.animationsEnabled(this)) 0f else 1f
         terminalView.visibility = View.GONE
         lockView.visibility = View.VISIBLE
@@ -758,9 +841,28 @@ class MainActivity : Activity() {
         }
 
         if (depth == 0) {
-            terminalView.appendCommand(trimmed)
-            if (history.isEmpty() || history.last() != trimmed) {
-                history.add(trimmed)
+            val lowerTrim = trimmed.lowercase(Locale.ROOT)
+            val isReplySensitive = lowerTrim.startsWith("reply ")
+            val isPaySensitive = lowerTrim.startsWith("pay ") && trimmed.contains('@')
+            val displayCmd = when {
+                isReplySensitive -> {
+                    val rid = trimmed.split(Regex("\\s+"), limit = 3).getOrNull(1).orEmpty()
+                    "reply $rid ***"
+                }
+                isPaySensitive -> "pay [upi://pay]"
+                else -> trimmed
+            }
+            val histCmd = when {
+                isReplySensitive -> {
+                    val rid = trimmed.split(Regex("\\s+"), limit = 3).getOrNull(1).orEmpty()
+                    "reply $rid"
+                }
+                isPaySensitive -> "pay"
+                else -> trimmed
+            }
+            terminalView.appendCommand(displayCmd)
+            if (history.isEmpty() || history.last() != histCmd) {
+                history.add(histCmd)
                 if (history.size > 40) history.removeAt(0)
                 prefs.saveHistory(history)
             }
@@ -827,7 +929,23 @@ class MainActivity : Activity() {
                 historyCursor = history.size
                 terminalView.clearLog()
             }
-            ScarletNative.ACTION_OPEN_APP -> handleOpenResult(actions.openApp(res.message), "open")
+            ScarletNative.ACTION_OPEN_APP -> {
+                val q = res.message.trim().lowercase(Locale.ROOT)
+                if (q == "camera" || q == "cam") {
+                    if (actions.launchCamera()) terminalView.appendOutput("launching camera...")
+                    else terminalView.appendOutput("[err] camera unavailable")
+                } else if (q == "dialer" || q == "phone") {
+                    if (actions.launchDialer()) terminalView.appendOutput("opening dialer...")
+                    else terminalView.appendOutput("[err] dialer unavailable")
+                } else {
+                    val (single, multi) = actions.resolveInstalledApp(res.message)
+                    when {
+                        single != null -> launchAppWithGateCheck(single)
+                        multi.isNotEmpty() -> handleOpenResult(OpenResult.Multiple(multi), "open")
+                        else -> terminalView.appendOutput("[err] app not found: ${res.message}")
+                    }
+                }
+            }
             ScarletNative.ACTION_APP_INFO -> handleOpenResult(actions.openAppInfo(res.message), "info")
             ScarletNative.ACTION_PICK_INDEX -> {
                 val pickNum = res.message.toIntOrNull() ?: 0
@@ -868,8 +986,12 @@ class MainActivity : Activity() {
                     val chosen = pendingMatches[idx]
                     val mode = pendingMode
                     clearPendingMatches()
-                    val outcome = if (mode == "info") actions.openAppInfo(chosen.packageName) else actions.launchApp(chosen)
-                    handleOpenResult(outcome, mode)
+                    when (mode) {
+                        "info" -> handleOpenResult(actions.openAppInfo(chosen.packageName), mode)
+                        "gate" -> applyGateChange(add = true, app = chosen)
+                        "allow" -> applyGateChange(add = false, app = chosen)
+                        else -> launchAppWithGateCheck(chosen)
+                    }
                 }
             }
             ScarletNative.ACTION_UPDATE -> {
@@ -910,7 +1032,7 @@ class MainActivity : Activity() {
             }
             ScarletNative.ACTION_RELOCK -> {
                 if (res.message == "status") {
-                    terminalView.appendOutput("relock policy: ${prefs.relockPolicy} (usage: relock screen|5m|15m|30m|off)")
+                    terminalView.appendOutput("relock policy: ${prefs.relockPolicy} (usage: relock gate|screen-strict|screen|5m|15m|30m|off)")
                 } else {
                     prefs.relockPolicy = res.message
                     terminalView.appendOutput("[ok] relock policy = ${res.message}")
@@ -1036,16 +1158,22 @@ class MainActivity : Activity() {
                 }.start()
             }
             ScarletNative.ACTION_SOS -> handleSosCommand(res.message)
+            ScarletNative.ACTION_PAY -> handlePayCommand(res.message)
+            ScarletNative.ACTION_SCAN -> terminalView.appendOutput(actions.launchPaymentScanner(prefs.defaultPayPkg))
+            ScarletNative.ACTION_REPLY -> handleReplyCommand(res.message)
+            ScarletNative.ACTION_NORMAL -> promptGate(PendingGate.NormalHome, "UNLOCK: normal home")
+            ScarletNative.ACTION_GATE -> handleGateCommand(res.message)
             ScarletNative.ACTION_TEXT -> {
                 if (trimmed.equals("sysinfo", true) || trimmed.equals("si", true)) {
                     terminalView.appendOutput(actions.sysInfoLines(prefs))
                 } else if (trimmed == "?" || trimmed.equals("help", true)) {
                     terminalView.appendOutput(
                         "apps:   camera | dialer | open <app> | info <app> | apps [filter]\n" +
-                            "comms:  call <who> | contact <who> | sms <who> <msg> | wa <who> <msg>\n" +
-                            "live:   notif [app|clear|setup] | voice | sh <cmd> | sos [set <num>]\n" +
-                            "hw/web: torch [on|off] | wifi..sound | g | yt | map | url | qr\n" +
-                            "shell:  alias | macro | && | script | note | = <expr> | export | import\n" +
+                            "gate:   gate <app> | allow <app> | gates | normal | lock\n" +
+                            "pay:    pay [upi@id] [amt] | gpay | phonepe | paytm | bharatpe | bhim | scan\n" +
+                            "comms:  msgs | reply <id> <msg> | notif [app|clear|setup] | call | sms | wa\n" +
+                            "hw/web: torch [on|off] | wifi..sound | g | yt | map | url | qr | voice | sos\n" +
+                            "shell:  alias | macro | && | script | note | = <expr> | export | import | sh\n" +
                             "deck:   config | tab | theme | hud | timer | drawer | setup | stats | diag"
                     )
                 } else terminalView.appendOutput(res.message)
@@ -1252,17 +1380,126 @@ class MainActivity : Activity() {
             } else terminalView.appendOutput("[err] notification not found")
             return
         }
-        val filter = if (lower == "list" || lower.isEmpty()) null else trimmed
-        val list = ScarletNotifService.list(this, filter)
+        val isMsgsOnly = lower == "__msgs__"
+        val filter = if (isMsgsOnly || lower == "list" || lower.isEmpty()) null else trimmed
+        val list = ScarletNotifService.list(
+            context = this,
+            filter = filter,
+            packagesFilter = if (isMsgsOnly) ScarletNotifService.MESSAGING_PKGS else null
+        )
         if (list.isEmpty()) {
-            terminalView.appendOutput("no unread notifications")
+            terminalView.appendOutput(if (isMsgsOnly) "no unread messages" else "no unread notifications")
         } else {
             val sb = StringBuilder()
             for (n in list) {
+                val replyBadge = if (n.hasReply) " [R]" else ""
                 val snippet = listOf(n.title, n.text).filter { it.isNotEmpty() }.joinToString(": ").take(72)
-                sb.append("  [${n.id}] ${n.appLabel} — $snippet\n")
+                sb.append("  [${n.id}]$replyBadge ${n.appLabel} — $snippet\n")
             }
+            if (isMsgsOnly) sb.append("  tip: reply <id> <text> (RAM-only, no app opened)")
             terminalView.appendOutput(sb.toString().trimEnd())
+        }
+    }
+
+    private fun handlePayCommand(arg: String) {
+        val trimmed = arg.trim()
+        val lower = trimmed.lowercase(Locale.ROOT)
+        when {
+            trimmed.isEmpty() || lower == "open" -> {
+                terminalView.appendOutput(actions.launchUpiApp(null, prefs.defaultPayPkg))
+            }
+            lower in setOf("gpay", "phonepe", "bharatpe", "paytm", "bhim") -> {
+                terminalView.appendOutput(actions.launchUpiApp(lower, prefs.defaultPayPkg))
+            }
+            lower.startsWith("set ") -> {
+                val target = trimmed.substring(4).trim()
+                val resolved = actions.resolveUpiPackage(target)
+                if (resolved != null) {
+                    prefs.defaultPayPkg = resolved.first
+                    terminalView.appendOutput("[ok] default UPI app = ${resolved.second}")
+                } else {
+                    terminalView.appendOutput("[err] UPI app not installed: $target")
+                }
+            }
+            trimmed.contains('@') -> {
+                val parts = trimmed.split(Regex("\\s+"), limit = 3)
+                val upiId = parts.getOrNull(0).orEmpty()
+                val amt = parts.getOrNull(1)
+                val note = parts.getOrNull(2)
+                val (_, msg) = actions.launchUpiPaymentIntent(upiId, amt, note)
+                terminalView.appendOutput(msg)
+            }
+            else -> {
+                terminalView.appendOutput("[err] usage: pay | gpay | phonepe | paytm | bharatpe | bhim | pay set <app> | pay <upi@id> [amt] [note]")
+            }
+        }
+    }
+
+    private fun handleReplyCommand(arg: String) {
+        val parts = arg.trim().split(Regex("\\s+"), limit = 2)
+        val id = parts.getOrNull(0)?.toIntOrNull()
+        val body = parts.getOrNull(1)?.trim().orEmpty()
+        if (id == null || id <= 0 || body.isEmpty()) {
+            terminalView.appendOutput("[err] usage: reply <id> <text>")
+            return
+        }
+        if (!ScarletNotifService.isEnabled(this)) {
+            terminalView.appendOutput("[warn] notification access not enabled — run `notif setup`")
+            return
+        }
+        terminalView.appendOutput(ScarletNotifService.replyToIndex(this, id, body))
+    }
+
+    private fun handleGateCommand(arg: String) {
+        val trimmed = arg.trim()
+        if (trimmed.isEmpty() || trimmed.equals("list", true)) {
+            val gated = prefs.getGatedPackages()
+            if (gated.isEmpty()) {
+                terminalView.appendOutput("no gated apps (usage: gate <app>)")
+            } else {
+                val lines = gated.sorted().joinToString("\n") { pkg ->
+                    "  • ${actions.appLabelForPackage(pkg).lowercase(Locale.ROOT)}  ($pkg)"
+                }
+                terminalView.appendOutput("gated apps (${gated.size}):\n$lines\n  (normal/home is always gated)")
+            }
+            return
+        }
+        val parts = trimmed.split(Regex("\\s+"), limit = 2)
+        val verb = parts[0].lowercase(Locale.ROOT)
+        val query = parts.getOrNull(1)?.trim().orEmpty()
+        if (query.isEmpty() || (verb != "gate" && verb != "allow")) {
+            terminalView.appendOutput("[err] usage: gates | gate <app> | allow <app>")
+            return
+        }
+        val add = (verb == "gate")
+        // Allow direct package name removal even if app was uninstalled
+        if (!add && query.contains('.') && query in prefs.getGatedPackages()) {
+            val set = prefs.getGatedPackages()
+            set.remove(query)
+            prefs.saveGatedPackages(set)
+            terminalView.appendOutput("[ok] allowed: $query (no string needed)")
+            return
+        }
+        val (single, multi) = actions.resolveInstalledApp(query)
+        when {
+            single != null -> applyGateChange(add, single)
+            multi.isNotEmpty() -> handleOpenResult(OpenResult.Multiple(multi), verb)
+            else -> terminalView.appendOutput("[err] app not found: $query")
+        }
+    }
+
+    private fun applyGateChange(add: Boolean, app: InstalledApp) {
+        val set = prefs.getGatedPackages()
+        val label = app.label.lowercase(Locale.ROOT)
+        if (add) {
+            set.add(app.packageName)
+            prefs.saveGatedPackages(set)
+            terminalView.appendOutput("[ok] gated: $label (${app.packageName})")
+        } else {
+            val removed = set.remove(app.packageName)
+            prefs.saveGatedPackages(set)
+            if (removed) terminalView.appendOutput("[ok] allowed: $label (opens instantly)")
+            else terminalView.appendOutput("[ok] $label is already ungated")
         }
     }
 

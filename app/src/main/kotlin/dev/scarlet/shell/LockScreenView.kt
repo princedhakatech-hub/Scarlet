@@ -30,6 +30,7 @@ class LockScreenView(
 ) : LinearLayout(context) {
 
     private var targetString: String = ""
+    private var purposeLabel: String? = null
     private val typedBuffer = StringBuilder()
 
     // Cached JNI progress state so cursor blink NEVER hits JNI every 530ms!
@@ -274,8 +275,14 @@ class LockScreenView(
         }
     }
 
-    fun setChallenge(challenge: String) {
+    fun setChallenge(
+        challenge: String,
+        title: String = "SCARLET :: LOCKED",
+        purpose: String? = null
+    ) {
         targetString = challenge
+        purposeLabel = purpose?.takeIf { it.isNotBlank() }
+        statusLeft.text = title
         typedBuffer.clear()
         failedSubmitCount = 0
         // Auto-scale target font size cleanly for locklen 12..64
@@ -343,10 +350,11 @@ class LockScreenView(
         lastHasError = progress.hasError
 
         val remaining = (targetString.length - progress.matchedLen).coerceAtLeast(0)
+        val prefix = purposeLabel ?: "TYPE TO UNLOCK"
         headerLabel.text = if (progress.hasError) {
             "// ERROR @ CHAR ${progress.matchedLen + 1}  (${progress.matchedLen} / ${targetString.length})"
         } else {
-            "// TYPE TO UNLOCK (${progress.matchedLen} / ${targetString.length})  •  REM $remaining"
+            "// $prefix (${progress.matchedLen} / ${targetString.length})  •  REM $remaining"
         }
         headerLabel.setTextColor(if (progress.hasError) ScarletPalette.TEXT_WARN else ScarletPalette.TEXT_MUTED)
 

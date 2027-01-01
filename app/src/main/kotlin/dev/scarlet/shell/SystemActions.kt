@@ -159,6 +159,150 @@ class SystemActions(private val context: Context) {
         return header + shown + suffix
     }
 
+    companion object {
+        // Known Indian UPI apps in default priority order (all ungated essential apps)
+        val UPI_APPS: List<Pair<String, String>> = listOf(
+            "gpay" to "com.google.android.apps.nbu.paisa.user",
+            "phonepe" to "com.phonepe.app",
+            "paytm" to "net.one97.paytm",
+            "bharatpe" to "com.bharatpe.app",
+            "bhim" to "in.org.npci.upiapp"
+        )
+        private val UPI_ID_REGEX = Regex("^[A-Za-z0-9._-]{2,256}@[A-Za-z]{2,64}$")
+        private val UPI_AMOUNT_REGEX = Regex("^\\d+(\\.\\d{1,2})?$")
+    }
+
+    private fun isPackageInstalled(pkg: String): Boolean =
+        try { pm.getLaunchIntentForPackage(pkg) != null } catch (_: Throwable) { false }
+
+    fun appLabelForPackage(pkg: String): String = try {
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: Throwable) {
+        pkg.substringAfterLast('.')
+    }
+
+    fun resolveUpiPackage(aliasOrPkg: String? = null, preferredPkg: String = ""): Pair<String, String>? {
+        if (!aliasOrPkg.isNullOrBlank()) {
+            val key = aliasOrPkg.trim().lowercase(Locale.ROOT)
+            val known = UPI_APPS.firstOrNull { it.first == key }?.second
+            if (known != null) {
+                return if (isPackageInstalled(known)) known to key else null
+            }
+            // Fall back to installed app search
+            val found = resolveMatches(key).firstOrNull()
+            if (found != null) return found.packageName to found.label.lowercase(Locale.ROOT)
+            return null
+        }
+        if (preferredPkg.isNotBlank() && isPackageInstalled(preferredPkg)) {
+            val name = UPI_APPS.firstOrNull { it.second == preferredPkg }?.first
+                ?: appLabelForPackage(preferredPkg).lowercase(Locale.ROOT)
+            return preferredPkg to name
+        }
+        for ((alias, pkg) in UPI_APPS) {
+            if (isPackageInstalled(pkg)) return pkg to alias
+        }
+        return null
+    }
+
+    fun launchUpiApp(aliasOrPkg: String? = null, preferredPkg: String = ""): String {
+        val resolved = resolveUpiPackage(aliasOrPkg, preferredPkg)
+            ?: return if (!aliasOrPkg.isNullOrBlank()) {
+                "[err] UPI app not installed: $aliasOrPkg"
+            } else {
+                "[err] no UPI app installed (gpay/phonepe/paytm/bharatpe/bhim)"
+            }
+        val (pkg, label) = resolved
+        val launch = pm.getLaunchIntentForPackage(pkg)
+            ?: return "[err] cannot launch $label"
+        return try {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launch)
+            "launching $label..."
+        } catch (t: Throwable) {
+            "[err] failed to launch $label: ${t.message ?: t.javaClass.simpleName}"
+        }
+    }
+
+    /**
+     * Fires an official Android `upi://pay` chooser intent.
+     * NEVER touches UPI PINs, OTPs, CVVs, or bank passwords — user completes auth in their UPI app!
+     */
+    fun launchUpiPaymentIntent(upiId: String, amount: String? = null, note: String? = null): Pair<Boolean, String> {
+        val pa = upiId.trim()
+        if (!UPI_ID_REGEX.matches(pa)) {
+            return false to "[err] invalid UPI ID (expected name@handle)"
+        }
+        val builder = Uri.Builder()
+            .scheme("upi")
+            .authority("pay")
+            .appendQueryParameter("pa", pa)
+            .appendQueryParameter("cu", "INR")
+        if (!amount.isNullOrBlank()) {
+            val am = amount.trim()
+            val num = am.toDoubleOrNull()
+            if (!UPI_AMOUNT_REGEX.matches(am) || num == null || num <= 0.0) {
+                return false to "[err] amount must be a positive number (e.g. 250 or 49.50)"
+            }
+            builder.appendQueryParameter("am", am)
+        }
+        if (!note.isNullOrBlank()) {
+            builder.appendQueryParameter("tn", note.trim().take(60))
+        }
+        val uri = builder.build()
+        return try {
+            val viewIntent = Intent(Intent.ACTION_VIEW, uri)
+            val chooser = Intent.createChooser(viewIntent, "Pay via UPI").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            val amtPart = if (!amount.isNullOrBlank()) " ₹${amount.trim()}" else ""
+            true to "opening UPI chooser$amtPart (enter PIN in your UPI app)..."
+        } catch (_: Throwable) {
+            false to "[err] no UPI app can handle upi://pay"
+        }
+    }
+
+    /** Opens default UPI app for QR scanning, falling back safely to Camera if none installed. */
+    fun launchPaymentScanner(preferredPkg: String): String {
+        val resolved = resolveUpiPackage(null, preferredPkg)
+        if (resolved != null) {
+            val (pkg, label) = resolved
+            val launch = pm.getLaunchIntentForPackage(pkg)
+            if (launch != null) {
+                return try {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(launch)
+                    "opening $label for QR scan..."
+                } catch (_: Throwable) {
+                    if (launchCamera()) "[warn] UPI launch failed — opened camera"
+                    else "[err] scanner unavailable"
+                }
+            }
+        }
+        return if (launchCamera()) "[warn] no UPI app found — opened camera"
+        else "[err] no scanner or camera available"
+    }
+
+    fun resolveAppForCommand(query: String): OpenResult {
+        val q = query.trim().lowercase(Locale.ROOT)
+        if (q.isEmpty()) return OpenResult.Error("usage: open <app>")
+        val matches = resolveMatches(q)
+        return when {
+            matches.isEmpty() -> OpenResult.NotFound(query)
+            matches.size == 1 -> OpenResult.Launched(matches[0].packageName)
+            else -> OpenResult.Multiple(matches.take(6))
+        }
+    }
+
+    fun resolveInstalledApp(query: String): Pair<InstalledApp?, List<InstalledApp>> {
+        val matches = resolveMatches(query)
+        return when {
+            matches.isEmpty() -> null to emptyList()
+            matches.size == 1 -> matches[0] to emptyList()
+            else -> null to matches.take(6)
+        }
+    }
+
     fun launchCamera(): Boolean = tryStart(
         Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
         Intent(MediaStore.ACTION_IMAGE_CAPTURE)

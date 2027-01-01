@@ -5,8 +5,10 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -32,7 +34,9 @@ class TerminalView(
     private val onAppCompletions: (String) -> List<String> = { emptyList() },
     private val onResetInteraction: () -> Unit = {},
     private val onOpenDrawer: () -> Unit = {},
-    private val onSessionShortcut: (String) -> Unit = {} // "new", "next", "close"
+    private val onSessionShortcut: (String) -> Unit = {}, // "new", "next", "close"
+    private val onQuickPhone: () -> Unit = {},
+    private val onQuickCamera: () -> Unit = {}
 ) : LinearLayout(context) {
 
     data class LogLine(val time: String, val isCmd: Boolean, val text: String)
@@ -63,6 +67,9 @@ class TerminalView(
     private val promptView: TextView
     private val previewLine: TextView
     private val hintDivider: View
+    private val hintRow: LinearLayout
+    private val quickPhoneBox: FrameLayout
+    private val quickCamBox: FrameLayout
     private val hintLine: TextView
     val imeView: ScarletImeView
 
@@ -89,6 +96,9 @@ class TerminalView(
         "g ", "yt ", "map ", "url ", "qr ", "export", "import",
         "script new ", "script list", "script edit ", "script run ", "script rm ",
         "call ", "contact ", "sms ", "wa ", "notif", "notif setup", "notif clear",
+        "msgs", "reply ", "pay", "pay set ", "gpay", "phonepe", "bharatpe", "paytm", "bhim",
+        "scan", "qr scan", "normal", "home", "gate ", "allow ", "gates",
+        "relock gate", "relock screen-strict", "relock screen", "relock 5m", "relock 15m", "relock 30m", "relock off",
         "voice", "sh ", "sos", "sos set "
     )
 
@@ -186,14 +196,28 @@ class TerminalView(
         hintDivider = ScarletPalette.dividerLine(context)
         addView(hintDivider, LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
 
+        // Compact bottom utility row right above keyboard: [PHONE]  hint/preview  [CAM]
+        hintRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+        }
+        quickPhoneBox = buildCompactQuickIcon(ScarletIconView.Kind.PHONE, "Quick phone dialer", onQuickPhone)
+        quickCamBox = buildCompactQuickIcon(ScarletIconView.Kind.CAMERA, "Quick launch camera", onQuickCamera)
         hintLine = TextView(context).apply {
             text = "hist: ↑↓   tab: complete   cmds: help"
             typeface = ScarletPalette.MONO
             textSize = 10.5f
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(ScarletPalette.TEXT_DIM)
-            setPadding(dp(16f), dp(5f), dp(16f), dp(5f))
+            setPadding(dp(8f), dp(2f), dp(8f), dp(2f))
         }
-        addView(hintLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        hintRow.addView(quickPhoneBox, LayoutParams(dp(36f), dp(36f)))
+        hintRow.addView(hintLine, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        hintRow.addView(quickCamBox, LayoutParams(dp(36f), dp(36f)))
+        addView(hintRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         // Integrated custom Scarlet Hacker Keyboard (SHELL / CODE mode)
         imeView = ScarletImeView(context, object : ScarletImeView.KeyListener {
@@ -358,6 +382,8 @@ class TerminalView(
         hintLine.setTextColor(ScarletPalette.TEXT_DIM)
         previewLine.setTextColor(ScarletPalette.TEXT_DIM)
         telemetryRight.setTextColor(ScarletPalette.TEXT_MUTED)
+        quickPhoneBox.background = ScarletPalette.chamferStateDrawable(context, cutDp = 5f)
+        quickCamBox.background = ScarletPalette.chamferStateDrawable(context, cutDp = 5f)
 
         // Concept C `hud` skin adds crisp brutalist crimson framing around console & header!
         if (ScarletPalette.isHudTheme) {
@@ -423,6 +449,8 @@ class TerminalView(
         val verbPrefix = when {
             lower.startsWith("open ") -> "open "
             lower.startsWith("info ") -> "info "
+            lower.startsWith("gate ") -> "gate "
+            lower.startsWith("allow ") -> "allow "
             else -> null
         }
         if (verbPrefix != null) {
@@ -627,6 +655,28 @@ class TerminalView(
         if (tapCount >= 3) {
             tapCount = 0
             onStatusTripleTap()
+        }
+    }
+
+    private fun buildCompactQuickIcon(
+        kind: ScarletIconView.Kind,
+        a11yLabel: String,
+        action: () -> Unit
+    ): FrameLayout = FrameLayout(context).apply {
+        background = ScarletPalette.chamferStateDrawable(context, cutDp = 5f)
+        isClickable = true
+        isFocusable = true
+        contentDescription = a11yLabel
+        addView(
+            ScarletIconView(context, kind, ScarletPalette.SCARLET_BRIGHT),
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            action()
         }
     }
 

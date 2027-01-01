@@ -22,6 +22,7 @@ class ScarletConfigView(
     private val onOpenSetup: () -> Unit,
     private val availableUpdateProvider: () -> String? = { null },
     private val onUpdateAction: () -> Unit = {},
+    private val onShowGates: () -> Unit = {},
     private val onClose: () -> Unit
 ) : LinearLayout(context) {
 
@@ -132,10 +133,15 @@ class ScarletConfigView(
             rebuild()
         }
         addOptionRow("auto-relock", prefs.relockPolicy.uppercase()) {
-            val policies = listOf("screen", "5m", "15m", "30m", "off")
-            prefs.relockPolicy = policies[(policies.indexOf(prefs.relockPolicy) + 1) % policies.size]
+            val policies = listOf("gate", "screen-strict", "screen", "5m", "15m", "30m", "off")
+            val idx = policies.indexOf(prefs.relockPolicy)
+            prefs.relockPolicy = policies[(idx + 1) % policies.size]
             onSettingsChanged()
             rebuild()
+        }
+        addActionRow("gated apps (edit: gate/allow)", "[${prefs.getGatedPackages().size} GATED]") {
+            onClose()
+            onShowGates()
         }
 
         addSection("// SYSTEM & SETUP")

@@ -57,6 +57,11 @@ object ScarletNative {
     const val ACTION_VOICE = 42
     const val ACTION_SHIZUKU = 43
     const val ACTION_SOS = 44
+    const val ACTION_PAY = 45
+    const val ACTION_SCAN = 46
+    const val ACTION_REPLY = 47
+    const val ACTION_NORMAL = 48
+    const val ACTION_GATE = 49
 
     private const val TRAP_SENTINEL = -1L
     private const val MAX_CONSECUTIVE_TRAPS = 3
@@ -236,7 +241,7 @@ object ScarletNative {
                 "clear", "cls" -> RouteResult(ACTION_CLEAR, "", false)
                 "help", "?" -> RouteResult(
                     ACTION_TEXT,
-                    "cmds: camera, dialer, open <app>, info <app>, apps, torch [on|off], config, tab [new|next|close], theme [name], note [name], = <expr>, hud <text|clear>, timer <min>, drawer, setup, stats, diag, settings [home], lock, locklen, relock, update, sysinfo, clear",
+                    "cmds: camera, dialer, open <app>, gate/allow/gates, normal, pay/gpay/phonepe/scan, msgs, reply <id> <msg>, notif, wa/sms/call, config, tab, theme, note, = <expr>, hud, timer, lock, update, help",
                     false
                 )
                 "config", "cfg" -> RouteResult(ACTION_CONFIG, "", false)
@@ -256,6 +261,14 @@ object ScarletNative {
                 "g", "yt", "map", "url" -> RouteResult(ACTION_UNKNOWN, "usage: g|yt|map|url <query>", false)
                 "qr" -> RouteResult(ACTION_UNKNOWN, "usage: qr <text>", false)
                 "notif" -> RouteResult(ACTION_NOTIF, "list", false)
+                "msgs", "msg" -> RouteResult(ACTION_NOTIF, "__msgs__", false)
+                "reply" -> RouteResult(ACTION_UNKNOWN, "usage: reply <id> <text>", false)
+                "pay" -> RouteResult(ACTION_PAY, "open", false)
+                "gpay", "phonepe", "bharatpe", "paytm", "bhim" -> RouteResult(ACTION_PAY, t1, false)
+                "scan" -> RouteResult(ACTION_SCAN, "", false)
+                "normal", "home" -> RouteResult(ACTION_NORMAL, "", false)
+                "gates", "gate" -> RouteResult(ACTION_GATE, "list", false)
+                "allow" -> RouteResult(ACTION_UNKNOWN, "usage: allow <app>", false)
                 "voice", "mic" -> RouteResult(ACTION_VOICE, "", false)
                 "sos" -> RouteResult(ACTION_SOS, "trigger", false)
                 "call" -> RouteResult(ACTION_UNKNOWN, "usage: call <number|name>", false)
@@ -306,7 +319,13 @@ object ScarletNative {
             "alias", "unalias" -> RouteResult(ACTION_ALIAS, rest1, false)
             "macro", "unmacro" -> RouteResult(ACTION_MACRO, rest1, false)
             "g", "yt", "map", "url" -> RouteResult(ACTION_WEB, trimmed, false)
-            "qr" -> RouteResult(ACTION_QR, rest1, false)
+            "qr" -> if (parts.size == 2 && t2 == "scan") RouteResult(ACTION_SCAN, "", false)
+            else RouteResult(ACTION_QR, rest1, false)
+            "pay" -> RouteResult(ACTION_PAY, rest1, false)
+            "reply" -> RouteResult(ACTION_REPLY, rest1, false)
+            "gate" -> if (parts.size == 2 && t2 == "list") RouteResult(ACTION_GATE, "list", false)
+            else RouteResult(ACTION_GATE, trimmed, false)
+            "allow" -> RouteResult(ACTION_GATE, trimmed, false)
             "script" -> RouteResult(ACTION_SCRIPT, rest1, false)
             "call" -> RouteResult(ACTION_CALL, rest1, false)
             "contact" -> RouteResult(ACTION_CONTACT, rest1, false)
@@ -337,10 +356,10 @@ object ScarletNative {
                 if (n != null && n in 12..64) RouteResult(ACTION_LOCKLEN, n.toString(), false)
                 else RouteResult(ACTION_UNKNOWN, "usage: locklen <12..64>", false)
             }
-            "relock" -> if (parts.size == 2 && t2 in setOf("screen", "off", "5m", "15m", "30m")) {
+            "relock" -> if (parts.size == 2 && t2 in setOf("gate", "screen-strict", "screen", "off", "5m", "15m", "30m")) {
                 RouteResult(ACTION_RELOCK, t2, false)
             } else {
-                RouteResult(ACTION_UNKNOWN, "usage: relock screen|5m|15m|30m|off", false)
+                RouteResult(ACTION_UNKNOWN, "usage: relock gate|screen-strict|screen|5m|15m|30m|off", false)
             }
             "update" -> when {
                 t2 == "check" && parts.size == 2 -> RouteResult(ACTION_UPDATE, "check", false)

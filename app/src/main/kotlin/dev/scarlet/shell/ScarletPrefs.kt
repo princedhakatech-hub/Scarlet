@@ -22,7 +22,16 @@ class ScarletPrefs(context: Context) {
         // Excludes visually ambiguous characters (0/O, 1/l/I)
         const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
         private const val KEY_CONFIG_VERSION = "config_version"
-        private const val CURRENT_CONFIG_VERSION = 2
+        private const val CURRENT_CONFIG_VERSION = 3
+
+        val DEFAULT_GATED_PACKAGES: Set<String> = setOf(
+            "com.instagram.android",
+            "com.google.android.youtube",
+            "com.twitter.android",
+            "com.facebook.katana",
+            "com.reddit.frontpage",
+            "com.snapchat.android"
+        )
 
         private const val KEY_LOCKED = "locked"
         private const val KEY_CHALLENGE = "challenge"
@@ -45,6 +54,8 @@ class ScarletPrefs(context: Context) {
         private const val KEY_ALIASES_JSON = "aliases_json"
         private const val KEY_MACROS_JSON = "macros_json"
         private const val KEY_SOS_NUMBER = "sos_number"
+        private const val KEY_GATED_PACKAGES_JSON = "gated_packages_json"
+        private const val KEY_DEFAULT_PAY_PKG = "default_pay_pkg"
 
         private const val KEY_UPDATE_ETAG = "update_etag"
         private const val KEY_UPDATE_JSON = "update_json"
@@ -59,8 +70,19 @@ class ScarletPrefs(context: Context) {
     }
 
     init {
-        if (safeInt(KEY_CONFIG_VERSION, 1) < CURRENT_CONFIG_VERSION) {
+        val ver = safeInt(KEY_CONFIG_VERSION, 1)
+        if (ver < 2) {
             migrateHistoryIfNeeded()
+        }
+        if (ver < 3) {
+            // v0.0.9 inverted app-gate migration: land unlocked in Scarlet shell, gate distracting apps instead!
+            prefs.edit().putBoolean(KEY_LOCKED, false).apply()
+            if (safeString(KEY_RELOCK_POLICY, "gate") == "screen") {
+                prefs.edit().putString(KEY_RELOCK_POLICY, "gate").apply()
+            }
+            if (!prefs.contains(KEY_GATED_PACKAGES_JSON)) {
+                saveGatedPackages(DEFAULT_GATED_PACKAGES)
+            }
             prefs.edit().putInt(KEY_CONFIG_VERSION, CURRENT_CONFIG_VERSION).apply()
         }
     }
@@ -78,7 +100,7 @@ class ScarletPrefs(context: Context) {
         try { prefs.getString(key, def) ?: def } catch (_: ClassCastException) { def }
 
     var isLocked: Boolean
-        get() = safeBool(KEY_LOCKED, true)
+        get() = safeBool(KEY_LOCKED, false)
         set(value) = prefs.edit().putBoolean(KEY_LOCKED, value).apply()
 
     var challengeLength: Int
@@ -90,7 +112,7 @@ class ScarletPrefs(context: Context) {
         set(value) = prefs.edit().putString(KEY_KB_MODE, if (value == "code") "code" else "shell").apply()
 
     var relockPolicy: String
-        get() = safeString(KEY_RELOCK_POLICY, "screen")
+        get() = safeString(KEY_RELOCK_POLICY, "gate")
         set(value) = prefs.edit().putString(KEY_RELOCK_POLICY, value).apply()
 
     var lastUnlockEpochMs: Long
@@ -144,6 +166,37 @@ class ScarletPrefs(context: Context) {
     var sosNumber: String
         get() = safeString(KEY_SOS_NUMBER, "")
         set(value) = prefs.edit().putString(KEY_SOS_NUMBER, value.take(24)).apply()
+
+    var defaultPayPkg: String
+        get() = safeString(KEY_DEFAULT_PAY_PKG, "")
+        set(value) = prefs.edit().putString(KEY_DEFAULT_PAY_PKG, value.trim().take(120)).apply()
+
+    fun getGatedPackages(): MutableSet<String> {
+        if (!prefs.contains(KEY_GATED_PACKAGES_JSON)) {
+            return DEFAULT_GATED_PACKAGES.toMutableSet()
+        }
+        val raw = safeString(KEY_GATED_PACKAGES_JSON, "[]")
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = mutableSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val p = arr.optString(i, "").trim()
+                if (p.isNotEmpty() && p.contains('.') && !p.contains(' ')) out.add(p)
+            }
+            out
+        }.getOrElse { DEFAULT_GATED_PACKAGES.toMutableSet() }
+    }
+
+    fun saveGatedPackages(pkgs: Set<String>) {
+        val arr = JSONArray()
+        for (p in pkgs.sorted().take(100)) {
+            val clean = p.trim()
+            if (clean.isNotEmpty() && clean.contains('.') && !clean.contains(' ')) {
+                arr.put(clean)
+            }
+        }
+        prefs.edit().putString(KEY_GATED_PACKAGES_JSON, arr.toString()).apply()
+    }
 
     fun getAliases(): MutableMap<String, String> = loadJsonMap(KEY_ALIASES_JSON)
     fun saveAliases(map: Map<String, String>) = saveJsonMap(KEY_ALIASES_JSON, map)
