@@ -241,17 +241,17 @@ class ScarletImeView(
             val activeSym = if (isSystemPasswordMode) symPage else 0
             val r1 = when (activeSym) {
                 1 -> listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")").map { KeySpec(it, it, 1f) }
-                2 -> listOf("`", "~", "|", "<", ">", "+", "-", "_", "=", "\\").map { KeySpec(it, it, 1f) }
+                2 -> listOf("₹", "€", "£", "¥", "λ", "»", "«", "→", "←", "•").map { KeySpec(it, it, 1f) }
                 else -> "qwertyuiop".map { letterSpec(it) }
             }
             val r2 = when (activeSym) {
                 1 -> listOf("-", "_", "=", "+", "[", "]", "{", "}", "\\", "/").map { KeySpec(it, it, 1f) }
-                2 -> listOf(";", ":", "'", "\"", "?", "!", ",", ".", "/", "*").map { KeySpec(it, it, 1f) }
+                2 -> listOf("°", "×", "÷", "±", "~", "`", "\\", "|", "^", "$").map { KeySpec(it, it, 1f) }
                 else -> "asdfghjkl".map { letterSpec(it) }
             }
             val r3Center = when (activeSym) {
                 1 -> listOf(":", ";", "'", "\"", ",", ".", "?").map { KeySpec(it, it, 1f) }
-                2 -> listOf("(", ")", "{", "}", "[", "]", "&").map { KeySpec(it, it, 1f) }
+                2 -> listOf("#", "@", "%", "&", "*", "+", "_").map { KeySpec(it, it, 1f) }
                 else -> "zxcvbnm".map { letterSpec(it) }
             }
             val r3 = listOf(KeySpec(shiftLabel, "SHIFT", 1.48f)) +
@@ -319,10 +319,8 @@ class ScarletImeView(
 
         val r1 = when {
             symPage == 0 -> "qwertyuiop".map { letterSpec(it) }
-            mode == Mode.CODE && symPage == 2 ->
-                listOf("`", "~", "\\", "|", "<", ">", "+", "-", "_", "/").map { KeySpec(it, it, 1f) }
-            mode == Mode.SHELL && symPage == 2 ->
-                listOf("`", "~", "\\", "<", "+", "-", "_", "=", "'", "\"").map { KeySpec(it, it, 1f) }
+            symPage == 2 ->
+                listOf("₹", "€", "£", "¥", "λ", "»", "«", "→", "←", "•").map { KeySpec(it, it, 1f) }
             else -> listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")").map { KeySpec(it, it, 1f) }
         }
 
@@ -331,10 +329,10 @@ class ScarletImeView(
             mode == Mode.CODE && symPage == 1 ->
                 listOf("-", "_", "+", "\\", "/", "|", "~", "`").map { KeySpec(it, it, 1.25f) }
             mode == Mode.CODE && symPage == 2 ->
-                listOf(";", ":", "?", "!", "#", "$", "%", "^").map { KeySpec(it, it, 1.25f) }
+                listOf("°", "×", "÷", "±", "~", "`", "\\", "|").map { KeySpec(it, it, 1.25f) }
             mode == Mode.SHELL && symPage == 1 ->
                 listOf("-", "_", "=", "+", "[", "]", "{", "}", "\\", "~").map { KeySpec(it, it, 1f) }
-            else -> listOf(";", ":", "?", "!", "#", "$", "%", "^", "&", "*").map { KeySpec(it, it, 1f) }
+            else -> listOf("°", "×", "÷", "±", "~", "`", "\\", "^", "$", "=").map { KeySpec(it, it, 1f) }
         }
 
         val r3Center = when {
@@ -342,10 +340,10 @@ class ScarletImeView(
             mode == Mode.CODE && symPage == 1 ->
                 listOf(":", ";", "'", "\"", "<", ">", "?").map { KeySpec(it, it, 1f) }
             mode == Mode.CODE && symPage == 2 ->
-                listOf("(", ")", "&", "*", "'", "\"", "@").map { KeySpec(it, it, 1f) }
+                listOf("^", "$", "≠", "≈", "≤", "≥", "_").map { KeySpec(it, it, 1f) }
             mode == Mode.SHELL && symPage == 1 ->
                 listOf(":", ";", "'", "\"", "<", "`", "?").map { KeySpec(it, it, 1f) }
-            else -> listOf("(", ")", "{", "}", "[", "]", "@").map { KeySpec(it, it, 1f) }
+            else -> listOf("≠", "≈", "≤", "≥", "#", "@", "_").map { KeySpec(it, it, 1f) }
         }
 
         val r3 = listOf(KeySpec(shiftLabel, "SHIFT", 1.48f)) +

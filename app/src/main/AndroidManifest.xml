@@ -72,6 +72,15 @@
             android:exported="false"
             android:grantUriPermissions="true" />
 
+        <receiver
+            android:name=".ScarletInstallReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="dev.scarlet.shell.ACTION_INSTALL_STATUS" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".ScarletNotifService"
             android:label="Scarlet Notifications"

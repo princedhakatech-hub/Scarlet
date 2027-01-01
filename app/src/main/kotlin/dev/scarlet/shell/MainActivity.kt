@@ -127,6 +127,11 @@ class MainActivity : Activity() {
         notes = ScarletNotes(this)
         scripts = ScarletScripts(this)
         ScarletUpdater.cleanupUpdateCache(this, prefs)
+        ScarletUpdater.statusListener = { msg ->
+            runOnUiThread {
+                if (!destroyedFlag) terminalView.appendOutput(msg)
+            }
+        }
         history = prefs.loadHistory()
         historyCursor = history.size
 
@@ -315,7 +320,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.10"
+        }.getOrNull() ?: "0.0.11"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -509,6 +514,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         destroyedFlag = true
+        ScarletUpdater.statusListener = null
         actions.unregisterCallbacks()
         handler.removeCallbacks(blinkTask)
         handler.removeCallbacks(telemetryTask)
@@ -1685,7 +1691,17 @@ class MainActivity : Activity() {
         val appCtx = applicationContext
         Thread {
             try {
-                val cachedOutcome = ScarletUpdater.launchCachedApkIfVerified(appCtx, prefs)
+                val cachedOutcome = ScarletUpdater.launchCachedApkIfVerified(
+                    appCtx,
+                    prefs,
+                    onLog = { line ->
+                        runOnUiThread {
+                            if (destroyedFlag) return@runOnUiThread
+                            if (line.startsWith("updating [")) terminalView.replaceLastOutputLine(line)
+                            else terminalView.appendOutput(line)
+                        }
+                    }
+                )
                 if (cachedOutcome != null) {
                     runOnUiThread {
                         if (destroyedFlag) return@runOnUiThread
@@ -1716,8 +1732,11 @@ class MainActivity : Activity() {
                     onLog = { line ->
                         runOnUiThread {
                             if (destroyedFlag) return@runOnUiThread
-                            if (line.startsWith("downloading [")) terminalView.replaceLastOutputLine(line)
-                            else terminalView.appendOutput(line)
+                            if (line.startsWith("downloading [") || line.startsWith("updating [")) {
+                                terminalView.replaceLastOutputLine(line)
+                            } else {
+                                terminalView.appendOutput(line)
+                            }
                         }
                     }
                 )
@@ -1777,8 +1796,11 @@ class MainActivity : Activity() {
                     onLog = { line ->
                         runOnUiThread {
                             if (destroyedFlag) return@runOnUiThread
-                            if (line.startsWith("downloading [")) terminalView.replaceLastOutputLine(line)
-                            else terminalView.appendOutput(line)
+                            if (line.startsWith("downloading [") || line.startsWith("updating [")) {
+                                terminalView.replaceLastOutputLine(line)
+                            } else {
+                                terminalView.appendOutput(line)
+                            }
                         }
                     }
                 )

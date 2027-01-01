@@ -1,9 +1,14 @@
 package dev.scarlet.shell
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import org.json.JSONObject
@@ -40,6 +45,12 @@ object ScarletUpdater {
 
     private val SHA256_REGEX = Regex("\\b[A-Fa-f0-9]{64}\\b")
     private val MD_LINK_REGEX = Regex("\\[([^\\]]+)]\\([^)]+\\)")
+
+    @Volatile var statusListener: ((String) -> Unit)? = null
+
+    fun notifyInstallStatus(msg: String) {
+        statusListener?.invoke(msg)
+    }
 
     data class ReleaseInfo(
         val tagName: String,
@@ -214,7 +225,7 @@ object ScarletUpdater {
         } catch (_: Throwable) {
             return Result.Failed("cannot read local package info")
         }
-        val localVersionName = pkgInfo.versionName ?: "0.0.10"
+        val localVersionName = pkgInfo.versionName ?: "0.0.11"
         val localVersionCode = pkgInfo.longVersionCode
 
         if (isCancelled()) return Result.Cancelled
@@ -337,14 +348,18 @@ object ScarletUpdater {
         // Record attempted versionCode so startup cleanup won't wipe APK mid-install
         prefs.lastAttemptedUpdateCode = archiveCode
 
-        return launchPackageInstaller(context, prefs, apkFile, info.displayVersion)
+        return launchPackageInstaller(context, prefs, apkFile, info.displayVersion, onLog)
     }
 
     /**
      * Re-verifies and launches a cached verified update APK (used when auto-resuming
      * right after the user grants 'Install unknown apps' permission).
      */
-    fun launchCachedApkIfVerified(context: Context, prefs: ScarletPrefs): Result? {
+    fun launchCachedApkIfVerified(
+        context: Context,
+        prefs: ScarletPrefs,
+        onLog: (String) -> Unit = {}
+    ): Result? {
         val pm = context.packageManager
         if (!pm.canRequestPackageInstalls()) return null
         val apkFile = File(File(context.cacheDir, ScarletApkProvider.UPDATE_DIR_NAME), ScarletApkProvider.UPDATE_FILE_NAME)
@@ -366,16 +381,124 @@ object ScarletUpdater {
         }
         val version = prefs.lastUpdateTag.ifBlank { "latest" }
         prefs.lastAttemptedUpdateCode = archiveCode
-        return launchPackageInstaller(context, prefs, apkFile, version)
+        return launchPackageInstaller(context, prefs, apkFile, version, onLog)
+    }
+
+    private fun formatProgressBar(label: String, pct: Int): String {
+        val clamped = pct.coerceIn(0, 100)
+        val filled = (clamped / 10).coerceIn(0, 10)
+        return "$label [" + "#".repeat(filled) + "-".repeat(10 - filled) + "] $clamped%"
+    }
+
+    /**
+     * Android 12+ PackageInstaller.Session self-update with USER_ACTION_NOT_REQUIRED,
+     * API 34+ update ownership, and live 0%->100% progress. Falls back automatically
+     * to ACTION_VIEW + ScarletApkProvider if session creation or commit fails.
+     */
+    private fun installViaSession(
+        context: Context,
+        apkFile: File,
+        onLog: (String) -> Unit
+    ): Boolean {
+        val installer = context.packageManager.packageInstaller
+        val totalBytes = apkFile.length()
+        if (totalBytes <= 0L) return false
+
+        var sessionId = -1
+        var session: PackageInstaller.Session? = null
+        val mainHandler = Handler(Looper.getMainLooper())
+        var callback: PackageInstaller.SessionCallback? = null
+
+        return try {
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setAppPackageName(context.packageName)
+                setSize(totalBytes)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    setRequestUpdateOwnership(true)
+                }
+            }
+            sessionId = installer.createSession(params)
+            val activeSessionId = sessionId
+
+            val cb = object : PackageInstaller.SessionCallback() {
+                override fun onCreated(id: Int) = Unit
+                override fun onBadgingChanged(id: Int) = Unit
+                override fun onActiveChanged(id: Int, active: Boolean) = Unit
+                override fun onProgressChanged(id: Int, progress: Float) {
+                    if (id == activeSessionId) {
+                        val pct = (progress * 100f).toInt().coerceIn(0, 100)
+                        onLog(formatProgressBar("updating", pct))
+                    }
+                }
+                override fun onFinished(id: Int, success: Boolean) {
+                    if (id == activeSessionId) {
+                        runCatching { installer.unregisterSessionCallback(this) }
+                    }
+                }
+            }
+            callback = cb
+            installer.registerSessionCallback(cb, mainHandler)
+
+            session = installer.openSession(sessionId)
+            val buf = ByteArray(32 * 1024)
+            var written = 0L
+            var lastPct = -5
+            var lastEmitMs = 0L
+            onLog(formatProgressBar("updating", 0))
+            session.openWrite("scarlet_update.apk", 0L, totalBytes).use { out ->
+                FileInputStream(apkFile).use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        written += n
+                        val pct = ((written * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                        val nowMs = SystemClock.elapsedRealtime()
+                        if (pct == 100 || (pct - lastPct >= 5 && nowMs - lastEmitMs >= PROGRESS_MIN_INTERVAL_MS)) {
+                            lastPct = pct
+                            lastEmitMs = nowMs
+                            onLog(formatProgressBar("updating", pct))
+                        }
+                    }
+                }
+                session.fsync(out)
+            }
+
+            val statusIntent = Intent(context, ScarletInstallReceiver::class.java).apply {
+                action = ScarletInstallReceiver.ACTION_INSTALL_STATUS
+            }
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            val pendingIntent = PendingIntent.getBroadcast(context, sessionId, statusIntent, piFlags)
+            session.commit(pendingIntent.intentSender)
+            session.close()
+            session = null
+            true
+        } catch (_: Throwable) {
+            runCatching { session?.abandon() }
+            runCatching { session?.close() }
+            if (sessionId >= 0) runCatching { installer.abandonSession(sessionId) }
+            callback?.let { runCatching { installer.unregisterSessionCallback(it) } }
+            false
+        }
     }
 
     private fun launchPackageInstaller(
         context: Context,
         prefs: ScarletPrefs,
         apkFile: File,
-        version: String
+        version: String,
+        onLog: (String) -> Unit
     ): Result {
-        // Direct PackageInstaller handoff via ScarletApkProvider (zero Chrome!) with ACTION_INSTALL_PACKAGE fallback
+        // Primary path: Android 12+ PackageInstaller.Session (live progress + USER_ACTION_NOT_REQUIRED)
+        if (installViaSession(context, apkFile, onLog)) {
+            return Result.InstalledLaunched(version)
+        }
+
+        // Automatic fallback: ACTION_VIEW / ACTION_INSTALL_PACKAGE via ScarletApkProvider
         return try {
             val contentUri = Uri.parse(
                 "content://${context.packageName}.apkprovider/${ScarletApkProvider.UPDATE_FILE_NAME}"
