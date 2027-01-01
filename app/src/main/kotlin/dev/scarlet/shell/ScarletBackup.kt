@@ -34,6 +34,7 @@ object ScarletBackup {
         root.put("prompt_symbol", prefs.promptSymbol)
         root.put("kb_sound", prefs.kbSound)
         root.put("kb_popup", prefs.kbPopup)
+        root.put("immersive_status_bar", prefs.immersiveStatusBar)
         if (recipes != null) root.put("recipes", recipes.exportJsonArray())
 
         val gatedArr = org.json.JSONArray()
@@ -76,33 +77,64 @@ object ScarletBackup {
             return "[err] incompatible backup schema"
         }
 
-        if (root.has("theme")) prefs.themeId = root.optString("theme", prefs.themeId)
-        if (root.has("font_scale")) prefs.fontScale = root.optString("font_scale", prefs.fontScale)
-        if (root.has("kb_mode")) prefs.keyboardMode = root.optString("kb_mode", prefs.keyboardMode)
+        var restoredSettings = 0
+        var skipped = 0
+
+        val validThemes = setOf("blood", "crimson", "ember", "sunlight", "hud")
+        val validScales = setOf("sm", "md", "lg")
+        val validKbModes = setOf("shell", "code")
+        val validRelocks = setOf("gate", "screen-strict", "screen", "5m", "15m", "30m", "off")
+
+        if (root.has("theme")) {
+            val v = root.optString("theme", "").trim().lowercase()
+            if (v in validThemes) { prefs.themeId = v; restoredSettings++ } else skipped++
+        }
+        if (root.has("font_scale")) {
+            val v = root.optString("font_scale", "").trim().lowercase()
+            if (v in validScales) { prefs.fontScale = v; restoredSettings++ } else skipped++
+        }
+        if (root.has("kb_mode")) {
+            val v = root.optString("kb_mode", "").trim().lowercase()
+            if (v in validKbModes) { prefs.keyboardMode = v; restoredSettings++ } else skipped++
+        }
         if (root.has("locklen")) {
-            prefs.challengeLength = root.optInt("locklen", prefs.challengeLength).coerceIn(12, 64)
-            prefs.regenerateChallenge()
+            val newLen = root.optInt("locklen", prefs.challengeLength).coerceIn(12, 64)
+            if (newLen != prefs.challengeLength) {
+                prefs.challengeLength = newLen
+                prefs.regenerateChallenge()
+            }
+            restoredSettings++
         }
         if (root.has("relock")) {
-            val r = root.optString("relock", "gate")
-            if (r in setOf("gate", "screen-strict", "screen", "5m", "15m", "30m", "off")) prefs.relockPolicy = r
+            val r = root.optString("relock", "").trim().lowercase()
+            if (r in validRelocks) { prefs.relockPolicy = r; restoredSettings++ } else skipped++
         }
-        if (root.has("preview_bar")) prefs.previewBarEnabled = root.optBoolean("preview_bar", true)
-        if (root.has("zen")) prefs.zenMode = root.optBoolean("zen", false)
-        if (root.has("haptics")) prefs.hapticsEnabled = root.optBoolean("haptics", true)
-        if (root.has("vol_ctrl")) prefs.volCtrlEnabled = root.optBoolean("vol_ctrl", true)
-        if (root.has("pinned_hud")) prefs.pinnedHudText = root.optString("pinned_hud", "")
-        if (root.has("sos_number")) prefs.sosNumber = root.optString("sos_number", "")
-        if (root.has("default_pay_pkg")) prefs.defaultPayPkg = root.optString("default_pay_pkg", "")
-        if (root.has("auto_gate_games")) prefs.autoGateGames = root.optBoolean("auto_gate_games", true)
-        if (root.has("prompt_symbol")) prefs.promptSymbol = ScarletPrefs.sanitizePromptSymbol(root.optString("prompt_symbol", ">"))
-        if (root.has("kb_sound")) prefs.kbSound = root.optString("kb_sound", "blood")
-        if (root.has("kb_popup")) prefs.kbPopup = root.optBoolean("kb_popup", true)
+        if (root.has("preview_bar")) { prefs.previewBarEnabled = root.optBoolean("preview_bar", true); restoredSettings++ }
+        if (root.has("zen")) { prefs.zenMode = root.optBoolean("zen", false); restoredSettings++ }
+        if (root.has("haptics")) { prefs.hapticsEnabled = root.optBoolean("haptics", true); restoredSettings++ }
+        if (root.has("vol_ctrl")) { prefs.volCtrlEnabled = root.optBoolean("vol_ctrl", true); restoredSettings++ }
+        if (root.has("pinned_hud")) { prefs.pinnedHudText = root.optString("pinned_hud", ""); restoredSettings++ }
+        if (root.has("sos_number")) { prefs.sosNumber = root.optString("sos_number", ""); restoredSettings++ }
+        if (root.has("default_pay_pkg")) { prefs.defaultPayPkg = root.optString("default_pay_pkg", ""); restoredSettings++ }
+        if (root.has("auto_gate_games")) { prefs.autoGateGames = root.optBoolean("auto_gate_games", true); restoredSettings++ }
+        if (root.has("prompt_symbol")) { prefs.promptSymbol = ScarletPrefs.sanitizePromptSymbol(root.optString("prompt_symbol", ">")); restoredSettings++ }
+        if (root.has("kb_sound")) {
+            val s = root.optString("kb_sound", "").trim().lowercase()
+            if (s in ScarletSoundEngine.PRESETS) { prefs.kbSound = s; restoredSettings++ } else skipped++
+        }
+        if (root.has("kb_popup")) { prefs.kbPopup = root.optBoolean("kb_popup", true); restoredSettings++ }
+        if (root.has("immersive_status_bar")) { prefs.immersiveStatusBar = root.optBoolean("immersive_status_bar", true); restoredSettings++ }
+
+        var restoredGates = 0
         root.optJSONArray("gated_packages")?.let { arr ->
             val restored = mutableSetOf<String>()
-            for (i in 0 until minOf(arr.length(), 100)) {
+            for (i in 0 until arr.length()) {
                 val p = arr.optString(i, "").trim()
-                if (p.isNotEmpty() && p.contains('.') && !p.contains(' ')) restored.add(p)
+                if (restored.size >= 100 || p.isEmpty() || !p.contains('.') || p.contains(' ')) {
+                    skipped++
+                    continue
+                }
+                if (restored.add(p)) restoredGates++
             }
             prefs.saveGatedPackages(restored)
         }
@@ -111,12 +143,14 @@ object ScarletBackup {
         root.optJSONObject("aliases")?.let { obj ->
             val map = mutableMapOf<String, String>()
             val keys = obj.keys()
-            while (keys.hasNext() && map.size < 100) {
+            while (keys.hasNext()) {
                 val k = keys.next().trim()
                 val v = obj.optString(k, "").trim()
-                if (k.isNotEmpty() && k.length <= 32 && !k.contains(' ') && v.isNotEmpty() && v.length <= 200) {
+                if (map.size < 100 && k.isNotEmpty() && k.length <= 32 && !k.contains(' ') && v.isNotEmpty() && v.length <= 200) {
                     map[k] = v
                     restoredAliases++
+                } else {
+                    skipped++
                 }
             }
             prefs.saveAliases(map)
@@ -126,12 +160,14 @@ object ScarletBackup {
         root.optJSONObject("macros")?.let { obj ->
             val map = mutableMapOf<String, String>()
             val keys = obj.keys()
-            while (keys.hasNext() && map.size < 100) {
+            while (keys.hasNext()) {
                 val k = keys.next().trim()
                 val v = obj.optString(k, "").trim()
-                if (k.isNotEmpty() && k.length <= 32 && !k.contains(' ') && v.isNotEmpty() && v.length <= 240) {
+                if (map.size < 100 && k.isNotEmpty() && k.length <= 32 && !k.contains(' ') && v.isNotEmpty() && v.length <= 240) {
                     map[k] = v
                     restoredMacros++
+                } else {
+                    skipped++
                 }
             }
             prefs.saveMacros(map)
@@ -140,25 +176,40 @@ object ScarletBackup {
         var restoredNotes = 0
         root.optJSONObject("notes")?.let { obj ->
             val keys = obj.keys()
-            while (keys.hasNext() && restoredNotes < 100) {
+            while (keys.hasNext()) {
                 val k = keys.next()
-                if (k.isNotBlank() && notes.save(k, obj.optString(k, ""))) restoredNotes++
+                if (restoredNotes < 100 && k.isNotBlank() && notes.save(k, obj.optString(k, ""))) {
+                    restoredNotes++
+                } else {
+                    skipped++
+                }
             }
         }
 
         var restoredScripts = 0
         root.optJSONObject("scripts")?.let { obj ->
             val keys = obj.keys()
-            while (keys.hasNext() && restoredScripts < 100) {
+            while (keys.hasNext()) {
                 val k = keys.next()
-                if (k.isNotBlank() && scripts.save(k, obj.optString(k, ""))) restoredScripts++
+                if (restoredScripts < 100 && k.isNotBlank() && scripts.save(k, obj.optString(k, ""))) {
+                    restoredScripts++
+                } else {
+                    skipped++
+                }
             }
         }
 
-        val restoredRecipes = if (recipes != null) {
-            root.optJSONArray("recipes")?.let { recipes.importJsonArray(it) } ?: 0
-        } else 0
+        var restoredRecipes = 0
+        if (recipes != null) {
+            root.optJSONArray("recipes")?.let { arr ->
+                val (ok, sk) = recipes.importJsonArrayWithSkipped(arr)
+                restoredRecipes = ok
+                skipped += sk
+                if (ok > 0) prefs.recipesSeededV1 = true
+            }
+        }
 
-        return "[ok] restored: $restoredAliases aliases, $restoredMacros macros, $restoredNotes notes, $restoredScripts scripts, $restoredRecipes recipes"
+        val skipNote = if (skipped > 0) " ($skipped skipped)" else ""
+        return "[ok] restored: $restoredSettings settings, $restoredGates gates, $restoredAliases aliases, $restoredMacros macros, $restoredNotes notes, $restoredScripts scripts, $restoredRecipes recipes$skipNote"
     }
 }

@@ -61,6 +61,7 @@ class ScarletPrefs(context: Context) {
         private const val KEY_KB_SOUND = "kb_sound"
         private const val KEY_KB_POPUP = "kb_popup"
         private const val KEY_RECIPES_SEEDED_V1 = "recipes_seeded_v1"
+        private const val KEY_IMMERSIVE_STATUS_BAR = "immersive_status_bar"
 
         val PROMPT_PRESETS: List<String> = listOf(">", "$", "₹", "#", "λ", "»", "→", "€", "⚡", "🩸")
 
@@ -220,6 +221,10 @@ class ScarletPrefs(context: Context) {
     var recipesSeededV1: Boolean
         get() = safeBool(KEY_RECIPES_SEEDED_V1, false)
         set(value) = prefs.edit().putBoolean(KEY_RECIPES_SEEDED_V1, value).apply()
+
+    var immersiveStatusBar: Boolean
+        get() = safeBool(KEY_IMMERSIVE_STATUS_BAR, true)
+        set(value) = prefs.edit().putBoolean(KEY_IMMERSIVE_STATUS_BAR, value).apply()
 
     fun getGatedPackages(): MutableSet<String> {
         if (!prefs.contains(KEY_GATED_PACKAGES_JSON)) {

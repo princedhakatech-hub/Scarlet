@@ -56,6 +56,7 @@ class MainActivity : Activity() {
         data object DisableAutoGateGames : PendingGate()
         data class WeakenLockLen(val newLen: Int) : PendingGate()
         data object SetRelockOff : PendingGate()
+        data object ImportBackup : PendingGate()
     }
 
     private var pendingGateAction: PendingGate? = null
@@ -75,6 +76,8 @@ class MainActivity : Activity() {
         private const val REQ_PERM_SOS = 502
         private const val MAX_CHAIN_DEPTH = 8
         private const val AUTO_UPDATE_COOLDOWN_MS = 5L * 60_000L
+        private const val MAX_BACKUP_IMPORT_BYTES = 2 * 1024 * 1024 // 2 MB hard safety cap
+        private const val TELEMETRY_INTERVAL_MS = 1_000L
     }
 
     @Volatile private var updateRunning = false
@@ -108,7 +111,7 @@ class MainActivity : Activity() {
     private val telemetryTask = object : Runnable {
         override fun run() {
             refreshTelemetry()
-            handler.postDelayed(this, 15_000L)
+            handler.postDelayed(this, TELEMETRY_INTERVAL_MS)
         }
     }
 
@@ -170,10 +173,16 @@ class MainActivity : Activity() {
 
         root.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val bars = insets.getInsets(
-                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-                )
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                val nav = insets.getInsets(WindowInsets.Type.navigationBars())
+                val cutout = insets.getInsets(WindowInsets.Type.displayCutout())
+                val topPad = if (prefs.immersiveStatusBar) {
+                    cutout.top
+                } else {
+                    insets.getInsets(
+                        WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()
+                    ).top
+                }
+                v.setPadding(maxOf(nav.left, cutout.left), topPad, maxOf(nav.right, cutout.right), nav.bottom)
                 WindowInsets.CONSUMED
             } else {
                 @Suppress("DEPRECATION")
@@ -244,6 +253,7 @@ class MainActivity : Activity() {
                     token == "show_gates" -> promptGate(PendingGate.ShowGates, "UNLOCK TO VIEW: gated apps")
                     token == "disable_auto_gate_games" -> promptGate(PendingGate.DisableAutoGateGames, "UNLOCK TO DISABLE: auto-gate games")
                     token == "relock_off" -> promptGate(PendingGate.SetRelockOff, "UNLOCK TO DISABLE: auto-relock")
+                    token == "import_backup" -> promptGate(PendingGate.ImportBackup, "UNLOCK TO IMPORT: backup json")
                     token.startsWith("locklen:") -> {
                         val targetLen = token.removePrefix("locklen:").toIntOrNull()
                         if (targetLen != null && targetLen in 12..64) {
@@ -311,12 +321,13 @@ class MainActivity : Activity() {
         root.addView(lockView, full)
 
         setContentView(root)
+        applyImmersiveMode()
         applyPreferences()
         restoreScrollback()
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.16"
+        }.getOrNull() ?: "0.0.17"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -347,8 +358,38 @@ class MainActivity : Activity() {
         if (!prefs.isLocked) maybeAutoCheckUpdate()
     }
 
+    private fun applyImmersiveMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(!prefs.immersiveStatusBar)
+            val ctrl = window.insetsController ?: return
+            if (prefs.immersiveStatusBar) {
+                ctrl.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                ctrl.hide(WindowInsets.Type.statusBars())
+            } else {
+                ctrl.show(WindowInsets.Type.statusBars())
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (prefs.immersiveStatusBar) {
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            } else {
+                View.SYSTEM_UI_FLAG_VISIBLE
+            }
+        }
+        root.requestApplyInsets()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyImmersiveMode()
+    }
+
     private fun applyPreferences() {
         ScarletPalette.applyTheme(prefs.themeId)
+        applyImmersiveMode()
         terminalView.setKeyboardMode(prefs.keyboardMode == "code")
         terminalView.setFallbackBadge(!ScarletNative.isNativeReady)
         terminalView.setPreviewEnabled(prefs.previewBarEnabled)
@@ -460,7 +501,9 @@ class MainActivity : Activity() {
             REQ_EXPORT_BACKUP -> {
                 runCatching {
                     val json = ScarletBackup.buildJson(prefs, notes, scripts, recipes)
-                    contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    val out = contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("could not open output stream")
+                    out.use { it.write(json.toByteArray(Charsets.UTF_8)); it.flush() }
                     terminalView.appendOutput("[ok] backup exported (${json.length}B — lock string excluded)")
                 }.onFailure { t ->
                     terminalView.appendOutput("[err] export failed: ${t.message}")
@@ -468,8 +511,23 @@ class MainActivity : Activity() {
             }
             REQ_IMPORT_BACKUP -> {
                 runCatching {
-                    val json = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    val input = contentResolver.openInputStream(uri)
                         ?: throw IllegalStateException("empty stream")
+                    val json = input.use { stream ->
+                        val baos = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val n = stream.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > MAX_BACKUP_IMPORT_BYTES) {
+                                throw IllegalStateException("backup file too large (max 2 MB)")
+                            }
+                            baos.write(buf, 0, n)
+                        }
+                        baos.toString(Charsets.UTF_8.name())
+                    }
                     val msg = ScarletBackup.restoreJson(json, prefs, notes, scripts, recipes)
                     applyPreferences()
                     terminalView.appendOutput(msg)
@@ -482,7 +540,9 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        applyImmersiveMode()
         actions.registerCallbacks()
+        actions.resetNetSpeedBaseline()
         actions.refreshApps()
         maybeAutoRelockByTimeout()
         if (onboardingView.visibility == View.VISIBLE) onboardingView.refresh()
@@ -659,10 +719,14 @@ class MainActivity : Activity() {
     private fun refreshTelemetry() {
         val t = clockFmt.format(Date())
         val bat = actions.batteryPercent()
+        val charging = actions.isCharging()
         val net = actions.networkLabel()
-        val ram = actions.freeRamGb()
-        lockView.updateStatus(t, bat)
-        terminalView.updateTelemetry(t, bat, net, ram)
+        val (rxBps, txBps) = actions.sampleNetSpeed()
+        val speed = actions.formatCompactSpeed(rxBps, txBps)
+        val audio = actions.audioOutputBadge()
+        val ringer = actions.ringerBadge()
+        lockView.updateStatus(t, bat, charging, net, audio)
+        terminalView.updateTelemetry(t, bat, charging, net, speed, audio, ringer)
     }
 
     private fun refreshHudBanner() {
@@ -729,6 +793,9 @@ class MainActivity : Activity() {
                 prefs.relockPolicy = "off"
                 applyPreferences()
                 terminalView.appendOutput("[ok] relock policy = off")
+            }
+            is PendingGate.ImportBackup -> {
+                launchImportBackupPicker()
             }
             null -> {
                 terminalView.appendOutput("[ok] unlocked (#${prefs.unlockCount})")
@@ -1210,12 +1277,7 @@ class MainActivity : Activity() {
                     runCatching { startActivityForResult(intent, REQ_EXPORT_BACKUP) }
                         .onFailure { terminalView.appendOutput("[err] file picker unavailable") }
                 } else {
-                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "application/json"
-                    }
-                    runCatching { startActivityForResult(intent, REQ_IMPORT_BACKUP) }
-                        .onFailure { terminalView.appendOutput("[err] file picker unavailable") }
+                    promptGate(PendingGate.ImportBackup, "UNLOCK TO IMPORT: backup json")
                 }
             }
             ScarletNative.ACTION_SCRIPT -> handleScriptCommand(res.message, depth)
@@ -1273,6 +1335,15 @@ class MainActivity : Activity() {
         }
 
         terminalView.setFallbackBadge(!ScarletNative.isNativeReady)
+    }
+
+    private fun launchImportBackupPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+        }
+        runCatching { startActivityForResult(intent, REQ_IMPORT_BACKUP) }
+            .onFailure { terminalView.appendOutput("[err] file picker unavailable") }
     }
 
     private fun handleAliasCommand(fullCmd: String, arg: String) {

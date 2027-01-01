@@ -118,6 +118,11 @@ class ScarletConfigView(
             onSettingsChanged()
             rebuild()
         }
+        addOptionRow("hide system status bar", onOff(prefs.immersiveStatusBar)) {
+            prefs.immersiveStatusBar = !prefs.immersiveStatusBar
+            onSettingsChanged()
+            rebuild()
+        }
         addOptionRow("live preview bar", onOff(prefs.previewBarEnabled)) {
             prefs.previewBarEnabled = !prefs.previewBarEnabled
             onSettingsChanged()
@@ -209,6 +214,10 @@ class ScarletConfigView(
         addActionRow("export backup (SAF)", "[SAVE]") {
             onClose()
             onExportJson("SAF_EXPORT")
+        }
+        addActionRow("import backup (SAF)", "[GATED]") {
+            onClose()
+            onRequireGate("import_backup")
         }
     }
 

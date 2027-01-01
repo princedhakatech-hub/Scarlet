@@ -221,16 +221,27 @@ class ScarletRecipes(private val context: Context) {
         return arr
     }
 
-    fun importJsonArray(arr: JSONArray): Int {
+    fun importJsonArray(arr: JSONArray): Int = importJsonArrayWithSkipped(arr).first
+
+    fun importJsonArrayWithSkipped(arr: JSONArray): Pair<Int, Int> {
         var restored = 0
-        for (i in 0 until minOf(arr.length(), MAX_RECIPES)) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val r = parseRecipeJson(obj) ?: continue
+        var skipped = 0
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i)
+            val r = obj?.let { parseRecipeJson(it) }
+            if (r == null) {
+                skipped++
+                continue
+            }
+            if (cache.size >= MAX_RECIPES && r.id !in cache) {
+                skipped++
+                continue
+            }
             cache[r.id] = r
             restored++
         }
         if (restored > 0) persist()
-        return restored
+        return restored to skipped
     }
 
     fun formatRecipeJson(r: Recipe): String = toJson(r).toString(2)

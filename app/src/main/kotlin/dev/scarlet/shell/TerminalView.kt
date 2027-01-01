@@ -131,9 +131,11 @@ class TerminalView(
             setTextColor(ScarletPalette.TEXT_MUTED)
         }
         telemetryRight = TextView(context).apply {
-            text = "--%  OFF  --:--  RAM ?G"
+            text = "--%  OFF  --:--"
             typeface = ScarletPalette.MONO
-            textSize = 11f
+            textSize = 10.5f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.START
             setTextColor(ScarletPalette.TEXT_MUTED)
             gravity = Gravity.END
         }
@@ -572,9 +574,23 @@ class TerminalView(
         telemetryLeft.setTextColor(if (isFallbackMode) ScarletPalette.TEXT_WARN else ScarletPalette.TEXT_MUTED)
     }
 
-    fun updateTelemetry(timeText: String, batteryPct: Int, net: String, ramFree: String) {
+    fun updateTelemetry(
+        timeText: String,
+        batteryPct: Int,
+        charging: Boolean,
+        net: String,
+        speed: String,
+        audioBadge: String,
+        ringerBadge: String
+    ) {
         currentTime = timeText
-        telemetryRight.text = "$batteryPct%  $net  $timeText  RAM $ramFree"
+        val batStr = if (charging) "⚡$batteryPct%" else "$batteryPct%"
+        val netStr = if (speed.isNotEmpty()) "$net $speed" else net
+        val parts = mutableListOf(batStr, netStr)
+        if (audioBadge.isNotEmpty()) parts.add(audioBadge)
+        if (ringerBadge.isNotEmpty()) parts.add(ringerBadge)
+        parts.add(timeText)
+        telemetryRight.text = parts.joinToString("  ")
     }
 
     fun hideKeyboard() {

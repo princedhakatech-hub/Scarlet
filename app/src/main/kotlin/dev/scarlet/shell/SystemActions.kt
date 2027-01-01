@@ -3,13 +3,17 @@ package dev.scarlet.shell
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.TrafficStats
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -19,6 +23,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
+import android.telephony.TelephonyManager
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -737,6 +742,99 @@ class SystemActions(private val context: Context) {
         return false
     }
 
+    private var lastRxBytes: Long = -1L
+    private var lastTxBytes: Long = -1L
+    private var lastNetSampleMs: Long = 0L
+
+    fun resetNetSpeedBaseline() {
+        lastRxBytes = -1L
+        lastTxBytes = -1L
+        lastNetSampleMs = 0L
+    }
+
+    /** Returns (rxBytesPerSec, txBytesPerSec) since previous sample; (0,0) on first tick or unsupported. */
+    fun sampleNetSpeed(): Pair<Long, Long> {
+        val rx = TrafficStats.getTotalRxBytes()
+        val tx = TrafficStats.getTotalTxBytes()
+        val now = SystemClock.elapsedRealtime()
+        if (rx == TrafficStats.UNSUPPORTED.toLong() || tx == TrafficStats.UNSUPPORTED.toLong()) {
+            return 0L to 0L
+        }
+        if (lastNetSampleMs == 0L || lastRxBytes < 0L || lastTxBytes < 0L || now <= lastNetSampleMs) {
+            lastRxBytes = rx
+            lastTxBytes = tx
+            lastNetSampleMs = now
+            return 0L to 0L
+        }
+        val dtMs = (now - lastNetSampleMs).coerceAtLeast(100L)
+        val rxRate = ((rx - lastRxBytes).coerceAtLeast(0L) * 1000L) / dtMs
+        val txRate = ((tx - lastTxBytes).coerceAtLeast(0L) * 1000L) / dtMs
+        lastRxBytes = rx
+        lastTxBytes = tx
+        lastNetSampleMs = now
+        return rxRate to txRate
+    }
+
+    fun formatCompactSpeed(rxBps: Long, txBps: Long): String {
+        val peak = maxOf(rxBps, txBps)
+        if (peak < 512L) return ""
+        val isDown = rxBps >= txBps
+        val arrow = if (isDown) "↓" else "↑"
+        val bps = if (isDown) rxBps else txBps
+        return when {
+            bps >= 1024L * 1024L -> String.format(Locale.US, "%s%.1fM/s", arrow, bps / (1024.0 * 1024.0))
+            else -> String.format(Locale.US, "%s%dK/s", arrow, (bps / 1024L).coerceAtLeast(1L))
+        }
+    }
+
+    fun isCharging(): Boolean = try {
+        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** Zero-permission check for wired/USB headset (`HP`) or Bluetooth audio (`BT`). */
+    fun audioOutputBadge(): String = try {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return ""
+        val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        var hasBt = false
+        var hasWired = false
+        for (d in outputs) {
+            when (d.type) {
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_USB_HEADSET -> hasWired = true
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> hasBt = true
+                else -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        (d.type == AudioDeviceInfo.TYPE_BLE_HEADSET || d.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+                    ) hasBt = true
+                }
+            }
+        }
+        when {
+            hasBt -> "BT"
+            hasWired -> "HP"
+            else -> ""
+        }
+    } catch (_: Throwable) {
+        ""
+    }
+
+    fun ringerBadge(): String = try {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return ""
+        when (am.ringerMode) {
+            AudioManager.RINGER_MODE_SILENT -> "SIL"
+            AudioManager.RINGER_MODE_VIBRATE -> "VIB"
+            else -> ""
+        }
+    } catch (_: Throwable) {
+        ""
+    }
+
     fun batteryPercent(): Int = try {
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
         bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
@@ -750,12 +848,34 @@ class SystemActions(private val context: Context) {
         val caps = cm.getNetworkCapabilities(net) ?: return "OFF"
         when {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELL"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> cellularGenerationLabel()
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ETH"
             else -> "NET"
         }
     } catch (_: Throwable) {
         "OFF"
+    }
+
+    private fun cellularGenerationLabel(): String = try {
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return "CELL"
+        @Suppress("DEPRECATION", "MissingPermission")
+        when (tm.dataNetworkType) {
+            TelephonyManager.NETWORK_TYPE_NR -> "5G"
+            TelephonyManager.NETWORK_TYPE_LTE -> "4G"
+            TelephonyManager.NETWORK_TYPE_HSDPA,
+            TelephonyManager.NETWORK_TYPE_HSUPA,
+            TelephonyManager.NETWORK_TYPE_HSPA,
+            TelephonyManager.NETWORK_TYPE_HSPAP,
+            TelephonyManager.NETWORK_TYPE_UMTS,
+            TelephonyManager.NETWORK_TYPE_EVDO_0,
+            TelephonyManager.NETWORK_TYPE_EVDO_A,
+            TelephonyManager.NETWORK_TYPE_EVDO_B -> "3G"
+            TelephonyManager.NETWORK_TYPE_EDGE,
+            TelephonyManager.NETWORK_TYPE_GPRS -> "2G"
+            else -> "CELL"
+        }
+    } catch (_: Throwable) {
+        "CELL"
     }
 
     fun freeRamGb(): String = try {

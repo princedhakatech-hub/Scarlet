@@ -234,8 +234,19 @@ class LockScreenView(
         renderChallenge()
     }
 
-    fun updateStatus(timeText: String, batteryPct: Int) {
-        statusRight.text = "[$timeText | BAT $batteryPct% | NO PASTE]"
+    fun updateStatus(
+        timeText: String,
+        batteryPct: Int,
+        charging: Boolean = false,
+        net: String = "",
+        audioBadge: String = ""
+    ) {
+        val batStr = if (charging) "⚡$batteryPct%" else "$batteryPct%"
+        val parts = mutableListOf(timeText, batStr)
+        if (net.isNotEmpty()) parts.add(net)
+        if (audioBadge.isNotEmpty()) parts.add(audioBadge)
+        parts.add("NO PASTE")
+        statusRight.text = "[${parts.joinToString(" | ")}]"
     }
 
     fun applyTheme() {
