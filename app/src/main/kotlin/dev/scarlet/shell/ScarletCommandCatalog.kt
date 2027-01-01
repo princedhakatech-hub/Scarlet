@@ -322,6 +322,12 @@ object ScarletCommandCatalog {
             example = "sh pm list packages -3", example2 = "sh dumpsys battery",
             categoryId = 7, keywords = listOf("shizuku", "adb", "shell", "rish"), actionCodes = listOf(43)
         ),
+        CommandEntry(
+            name = "cmd", args = "ls|cats|cat|add|rm|run|seed", aliases = emptyList(), badge = Badge.SHELL,
+            summary = "Pure Linux recipe engine: add & run `<cat.name>` commands with zero rebuild.",
+            example = "cmd ls comm", example2 = "comm.tg @alice",
+            categoryId = 7, keywords = listOf("recipe", "recipes", "comm", "plugin", "dynamic"), actionCodes = listOf(52)
+        ),
 
         // [8] UI, Tabs, Themes & Prompt
         CommandEntry(
@@ -432,7 +438,7 @@ object ScarletCommandCatalog {
         return TerminalView.RichLine(text = list.joinToString("") { it.text }, spans = list)
     }
 
-    fun buildMenu(): List<TerminalView.RichLine> {
+    fun buildMenu(customRecipeCount: Int = 0): List<TerminalView.RichLine> {
         val out = mutableListOf<TerminalView.RichLine>()
         out += rline(seg("━━ SCARLET COMMAND GUIDE (9 CATEGORIES) ━━", TerminalView.SpanRole.HEADER, true))
         for (cat in CATEGORIES) {
@@ -453,6 +459,13 @@ object ScarletCommandCatalog {
             seg("  [0] ", TerminalView.SpanRole.PICKER, true),
             seg("Close guide", TerminalView.SpanRole.ALIAS)
         )
+        if (customRecipeCount > 0) {
+            out += rline(
+                seg("  [cmd] ", TerminalView.SpanRole.PICKER, true),
+                seg("Dynamic recipes".padEnd(25), TerminalView.SpanRole.CMD, true),
+                seg(" $customRecipeCount installed — run `cmd ls` or `<cat.name>`", TerminalView.SpanRole.SUMMARY)
+            )
+        }
         out += rline(
             seg("colors: ", TerminalView.SpanRole.ALIAS),
             seg("cmd", TerminalView.SpanRole.CMD, true),
@@ -607,6 +620,27 @@ object ScarletCommandCatalog {
             )
         }
         return out
+    }
+
+    fun buildCustomRecipeManCard(r: ScarletRecipes.Recipe): List<TerminalView.RichLine> {
+        val tierRole = when (r.tier) {
+            "HEADLESS" -> TerminalView.SpanRole.BADGE_OK
+            "LINK" -> TerminalView.SpanRole.BADGE_WARN
+            else -> TerminalView.SpanRole.ALIAS
+        }
+        return listOf(
+            rline(
+                seg("━━ MAN: ", TerminalView.SpanRole.HEADER, true),
+                seg(r.id, TerminalView.SpanRole.CMD, true),
+                seg("  [${r.tier}]", tierRole, true),
+                seg("  (${r.type})", TerminalView.SpanRole.ALIAS),
+                seg(" ━━", TerminalView.SpanRole.HEADER, true)
+            ),
+            rline(seg("  what:    ", TerminalView.SpanRole.ALIAS), seg(r.desc.ifBlank { "(no description)" }, TerminalView.SpanRole.SUMMARY)),
+            rline(seg("  target:  ", TerminalView.SpanRole.ALIAS), seg(r.target, TerminalView.SpanRole.ARGS)),
+            rline(seg("  ex:      ", TerminalView.SpanRole.ALIAS), seg(r.example.ifBlank { r.id }, TerminalView.SpanRole.EXAMPLE)),
+            rline(seg("  manage:  ", TerminalView.SpanRole.ALIAS), seg("cmd cat ${r.id}  •  cmd rm ${r.id}", TerminalView.SpanRole.ALIAS))
+        )
     }
 
     fun resolveCategoryId(raw: String): Int? {

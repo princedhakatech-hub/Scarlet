@@ -26,6 +26,8 @@ class MainActivity : Activity() {
     private lateinit var actions: SystemActions
     private lateinit var notes: ScarletNotes
     private lateinit var scripts: ScarletScripts
+    private lateinit var recipes: ScarletRecipes
+    private lateinit var soundEngine: ScarletSoundEngine
     private lateinit var root: FrameLayout
     private lateinit var lockView: LockScreenView
     private lateinit var terminalView: TerminalView
@@ -133,6 +135,8 @@ class MainActivity : Activity() {
         actions = SystemActions(this)
         notes = ScarletNotes(this)
         scripts = ScarletScripts(this)
+        recipes = ScarletRecipes(this).also { it.seedCommPackIfNeeded(prefs) }
+        soundEngine = ScarletSoundEngine(this)
         ScarletUpdater.cleanupUpdateCache(this, prefs)
         ScarletUpdater.statusListener = { msg ->
             runOnUiThread {
@@ -186,21 +190,7 @@ class MainActivity : Activity() {
 
         lockView = LockScreenView(
             context = this,
-            onUnlock = { unlockToShell() },
-            onQuickPhone = {
-                if (pendingGateAction != null) {
-                    pendingGateAction = null
-                    showTerminalUnlocked()
-                }
-                if (!actions.launchDialer()) terminalView.appendOutput("[err] dialer unavailable")
-            },
-            onQuickCamera = {
-                if (pendingGateAction != null) {
-                    pendingGateAction = null
-                    showTerminalUnlocked()
-                }
-                if (!actions.launchCamera()) terminalView.appendOutput("[err] camera unavailable")
-            }
+            onUnlock = { unlockToShell() }
         )
 
         terminalView = TerminalView(
@@ -211,18 +201,13 @@ class MainActivity : Activity() {
             onAppCompletions = { prefix ->
                 actions.findAppCompletions(prefix, prefs.getGatedPackages(), prefs.autoGateGames)
             },
+            onExtraCompletions = { recipes.allIds() },
             onResetInteraction = {
                 clearPendingMatches()
                 historyCursor = history.size
             },
             onOpenDrawer = { openDrawer() },
             onSessionShortcut = { action -> handleTabCommand(action) },
-            onQuickPhone = {
-                if (!actions.launchDialer()) terminalView.appendOutput("[err] dialer unavailable")
-            },
-            onQuickCamera = {
-                if (!actions.launchCamera()) terminalView.appendOutput("[err] camera unavailable")
-            },
             onScrollbackCleared = { persistScrollback() }
         )
 
@@ -267,6 +252,7 @@ class MainActivity : Activity() {
                     }
                 }
             },
+            onSoundPreview = { soundEngine.playKey(ScarletSoundEngine.KEY_ENTER, forcePreview = true) },
             onClose = { closeOverlays() }
         ).apply { visibility = View.GONE }
 
@@ -330,7 +316,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.15"
+        }.getOrNull() ?: "0.0.16"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -368,9 +354,13 @@ class MainActivity : Activity() {
         terminalView.setPreviewEnabled(prefs.previewBarEnabled)
         terminalView.setZenMode(prefs.zenMode)
         terminalView.imeView.hapticsEnabled = prefs.hapticsEnabled
+        soundEngine.setPreset(prefs.kbSound)
+        terminalView.imeView.soundEngine = soundEngine
+        terminalView.imeView.popupEnabled = prefs.kbPopup
         terminalView.setPromptSymbol(prefs.promptSymbol)
         terminalView.applyThemeAndFont(prefs.fontScale)
         lockView.setHapticsEnabled(prefs.hapticsEnabled)
+        lockView.setSoundAndPopup(soundEngine, prefs.kbPopup)
         lockView.applyTheme()
         editorView.applyTheme()
         terminalView.updateTabStrip(sessions.size, activeSessionIdx)
@@ -469,7 +459,7 @@ class MainActivity : Activity() {
         when (requestCode) {
             REQ_EXPORT_BACKUP -> {
                 runCatching {
-                    val json = ScarletBackup.buildJson(prefs, notes, scripts)
+                    val json = ScarletBackup.buildJson(prefs, notes, scripts, recipes)
                     contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
                     terminalView.appendOutput("[ok] backup exported (${json.length}B — lock string excluded)")
                 }.onFailure { t ->
@@ -480,7 +470,7 @@ class MainActivity : Activity() {
                 runCatching {
                     val json = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                         ?: throw IllegalStateException("empty stream")
-                    val msg = ScarletBackup.restoreJson(json, prefs, notes, scripts)
+                    val msg = ScarletBackup.restoreJson(json, prefs, notes, scripts, recipes)
                     applyPreferences()
                     terminalView.appendOutput(msg)
                 }.onFailure { t ->
@@ -516,6 +506,8 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         persistScrollback()
+        terminalView.imeView.dismissPopupImmediate()
+        lockView.dismissPopup()
         actions.unregisterCallbacks()
         handler.removeCallbacks(blinkTask)
         handler.removeCallbacks(telemetryTask)
@@ -526,6 +518,9 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         destroyedFlag = true
         ScarletUpdater.statusListener = null
+        terminalView.imeView.dismissPopupImmediate()
+        lockView.dismissPopup()
+        soundEngine.release()
         actions.unregisterCallbacks()
         handler.removeCallbacks(blinkTask)
         handler.removeCallbacks(telemetryTask)
@@ -889,12 +884,13 @@ class MainActivity : Activity() {
 
         if (depth == 0) {
             val lowerTrim = trimmed.lowercase(Locale.ROOT)
-            val isReplySensitive = lowerTrim.startsWith("reply ")
+            val isReplySensitive = lowerTrim.startsWith("reply ") || lowerTrim.startsWith("comm.reply ")
             val isPaySensitive = lowerTrim.startsWith("pay ") && trimmed.contains('@')
             val displayCmd = when {
                 isReplySensitive -> {
                     val rid = trimmed.split(Regex("\\s+"), limit = 3).getOrNull(1).orEmpty()
-                    "reply $rid ***"
+                    val verb = trimmed.split(Regex("\\s+"), limit = 2)[0]
+                    "$verb $rid ***"
                 }
                 isPaySensitive -> "pay [upi://pay]"
                 else -> trimmed
@@ -902,7 +898,8 @@ class MainActivity : Activity() {
             val histCmd = when {
                 isReplySensitive -> {
                     val rid = trimmed.split(Regex("\\s+"), limit = 3).getOrNull(1).orEmpty()
-                    "reply $rid"
+                    val verb = trimmed.split(Regex("\\s+"), limit = 2)[0]
+                    "$verb $rid"
                 }
                 isPaySensitive -> "pay"
                 else -> trimmed
@@ -925,7 +922,14 @@ class MainActivity : Activity() {
                 when (pendingConfirm) {
                     "__SOS_EXEC__" -> executeSosConfirmed()
                     "__UPDATE_EXEC__" -> startInAppUpdate(checkOnly = false, bypassCache = false, skipConfirm = true)
-                    else -> executeCommand(pendingConfirm, depth = 1)
+                    else -> if (pendingConfirm.startsWith("__RECIPE__:")) {
+                        val payload = pendingConfirm.removePrefix("__RECIPE__:")
+                        val parts = payload.split("|", limit = 2)
+                        val r = recipes.get(parts[0])
+                        if (r != null) executeRecipeConfirmed(r, parts.getOrElse(1) { "" }, depth + 1)
+                    } else {
+                        executeCommand(pendingConfirm, depth = 1)
+                    }
                 }
             } else {
                 terminalView.appendOutput(if (pendingConfirm == "__UPDATE_EXEC__") "update cancelled" else "cancelled")
@@ -1104,12 +1108,7 @@ class MainActivity : Activity() {
                 if (actions.openImeSettings()) terminalView.appendOutput("enable 'Scarlet Hacker Keyboard' in settings")
                 else terminalView.appendOutput("[err] keyboard settings unavailable")
             }
-            ScarletNative.ACTION_KB_MODE -> {
-                val codeMode = res.message == "code"
-                prefs.keyboardMode = if (codeMode) "code" else "shell"
-                terminalView.setKeyboardMode(codeMode)
-                terminalView.appendOutput("[ok] keyboard = ${prefs.keyboardMode} row")
-            }
+            ScarletNative.ACTION_KB_MODE -> handleKbCommand(res.message)
             ScarletNative.ACTION_LOCKLEN -> {
                 val n = res.message.toIntOrNull()
                 if (n != null && n in 12..64) {
@@ -1261,6 +1260,7 @@ class MainActivity : Activity() {
             ScarletNative.ACTION_GATE -> handleGateCommand(res.message)
             ScarletNative.ACTION_PROMPT -> handlePromptCommand(res.message)
             ScarletNative.ACTION_COMMANDS -> handleCommandsGuide(res.message)
+            ScarletNative.ACTION_CMD -> handleCmdRecipe(res.message, depth)
             ScarletNative.ACTION_TEXT -> {
                 if (trimmed.equals("sysinfo", true) || trimmed.equals("si", true)) {
                     terminalView.appendOutput(actions.sysInfoLines(prefs))
@@ -1562,7 +1562,7 @@ class MainActivity : Activity() {
         when {
             lower.isEmpty() -> {
                 pendingCmdGuide = true
-                terminalView.appendRichLines(ScarletCommandCatalog.buildMenu(), persist = false, scrollToTopOfBlock = true)
+                terminalView.appendRichLines(ScarletCommandCatalog.buildMenu(recipes.allIds().size), persist = false, scrollToTopOfBlock = true)
                 terminalView.setContextHint("guide: [1-9] category • [A] all • [0] close")
             }
             lower == "a" || lower == "all" -> {
@@ -1574,9 +1574,258 @@ class MainActivity : Activity() {
                 val catId = ScarletCommandCatalog.resolveCategoryId(lower)!!
                 terminalView.appendRichLines(ScarletCommandCatalog.buildCategory(catId), persist = false, scrollToTopOfBlock = true)
             }
+            recipes.get(lower) != null -> {
+                pendingCmdGuide = false
+                terminalView.appendRichLines(ScarletCommandCatalog.buildCustomRecipeManCard(recipes.get(lower)!!), persist = false, scrollToTopOfBlock = true)
+            }
             else -> {
                 pendingCmdGuide = false
                 terminalView.appendRichLines(ScarletCommandCatalog.buildManCard(trimmed), persist = false, scrollToTopOfBlock = true)
+            }
+        }
+    }
+
+    private fun handleKbCommand(arg: String) {
+        val trimmed = arg.trim()
+        val parts = trimmed.split(Regex("\\s+"), limit = 2)
+        val op = parts.getOrNull(0)?.lowercase(Locale.ROOT).orEmpty()
+        val valStr = parts.getOrNull(1)?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        when (op) {
+            "shell", "code" -> {
+                val codeMode = op == "code"
+                prefs.keyboardMode = if (codeMode) "code" else "shell"
+                terminalView.setKeyboardMode(codeMode)
+                terminalView.appendOutput("[ok] keyboard = ${prefs.keyboardMode} row")
+            }
+            "sound" -> {
+                if (valStr.isEmpty()) {
+                    terminalView.appendOutput("kb sound: ${prefs.kbSound} (presets: ${ScarletSoundEngine.PRESETS.joinToString(" | ")})")
+                } else if (valStr in ScarletSoundEngine.PRESETS) {
+                    prefs.kbSound = valStr
+                    applyPreferences()
+                    soundEngine.playKey(ScarletSoundEngine.KEY_ENTER, forcePreview = true)
+                    terminalView.appendOutput("[ok] kb sound = $valStr")
+                } else {
+                    terminalView.appendOutput("[err] usage: kb sound ${ScarletSoundEngine.PRESETS.joinToString("|")}")
+                }
+            }
+            "popup" -> {
+                when (valStr) {
+                    "on" -> { prefs.kbPopup = true; applyPreferences(); terminalView.appendOutput("[ok] kb popup = ON") }
+                    "off" -> { prefs.kbPopup = false; applyPreferences(); terminalView.appendOutput("[ok] kb popup = OFF") }
+                    else -> terminalView.appendOutput("[err] usage: kb popup on|off")
+                }
+            }
+            "status" -> {
+                terminalView.appendOutput(
+                    "kb status: row=${prefs.keyboardMode}  sound=${prefs.kbSound}  popup=${if (prefs.kbPopup) "on" else "off"}"
+                )
+            }
+            else -> terminalView.appendOutput("[err] usage: kb shell|code|sound <preset>|popup on|off|status")
+        }
+    }
+
+    private fun handleCmdRecipe(rawArg: String, callerDepth: Int) {
+        val trimmed = rawArg.trim()
+        if (trimmed.startsWith("exec:")) {
+            val full = trimmed.removePrefix("exec:").trim()
+            val parts = full.split(Regex("\\s+"), limit = 2)
+            val id = parts[0].lowercase(Locale.ROOT)
+            val argsStr = parts.getOrNull(1).orEmpty()
+            val r = recipes.get(id)
+            if (r == null) {
+                terminalView.appendOutput("[err] unknown recipe: $id (run `cmd ls`)")
+                return
+            }
+            runRecipeEntry(r, argsStr, callerDepth)
+            return
+        }
+
+        val tokens = ScarletRecipes.tokenizeArgs(trimmed)
+        val sub = tokens.getOrNull(0)?.lowercase(Locale.ROOT).orEmpty()
+        when (sub) {
+            "", "--help", "-h", "help" -> {
+                terminalView.appendOutput(
+                    "usage: cmd <subcommand> [args]\n" +
+                        "  cmd ls [cat]                 list recipes (ID | TIER | TYPE | DESC)\n" +
+                        "  cmd cats                     list categories + counts\n" +
+                        "  cmd cat <id>                 inspect recipe JSON\n" +
+                        "  cmd add <cat.name> <type> \"<target>\" [--tier=headless|link|app] [--desc=\"...\"] [--confirm]\n" +
+                        "  cmd rm <id>                  delete recipe\n" +
+                        "  cmd run <id> [args...]       run recipe (same as typing `<cat.name> [args...]`)\n" +
+                        "  cmd seed comm                restore missing starter comm recipes\n" +
+                        "  types: uri | share | shortcut | app | macro | sh"
+                )
+            }
+            "ls", "list" -> {
+                val catFilter = tokens.getOrNull(1)
+                val list = recipes.list(catFilter)
+                if (list.isEmpty()) {
+                    terminalView.appendOutput(
+                        if (catFilter.isNullOrBlank()) "no recipes (run `cmd seed comm`)"
+                        else "no recipes in category '$catFilter'"
+                    )
+                    return
+                }
+                val rows = mutableListOf<TerminalView.RichLine>()
+                rows += TerminalView.RichLine(
+                    "ID             TIER     TYPE     DESC",
+                    listOf(TerminalView.RichSpan("ID             TIER     TYPE     DESC", TerminalView.SpanRole.HEADER, true))
+                )
+                for (r in list) {
+                    val tierRole = when (r.tier) {
+                        "HEADLESS" -> TerminalView.SpanRole.BADGE_OK
+                        "LINK" -> TerminalView.SpanRole.BADGE_WARN
+                        else -> TerminalView.SpanRole.ALIAS
+                    }
+                    val spans = listOf(
+                        TerminalView.RichSpan(r.id.padEnd(14) + " ", TerminalView.SpanRole.CMD, true),
+                        TerminalView.RichSpan(r.tier.padEnd(8) + " ", tierRole, r.tier == "HEADLESS"),
+                        TerminalView.RichSpan(r.type.padEnd(8) + " ", TerminalView.SpanRole.ARGS),
+                        TerminalView.RichSpan(r.desc, TerminalView.SpanRole.SUMMARY)
+                    )
+                    rows += TerminalView.RichLine(spans.joinToString("") { it.text }, spans)
+                }
+                terminalView.appendRichLines(rows, persist = false, scrollToTopOfBlock = true)
+            }
+            "cats" -> {
+                val cats = recipes.categories()
+                if (cats.isEmpty()) terminalView.appendOutput("no recipe categories")
+                else terminalView.appendOutput(cats.entries.joinToString("\n") { "  ${it.key.padEnd(12)} ${it.value}" })
+            }
+            "cat", "show" -> {
+                val id = tokens.getOrNull(1).orEmpty()
+                val r = recipes.get(id)
+                if (r == null) terminalView.appendOutput("[err] recipe not found: $id")
+                else terminalView.appendOutput(recipes.formatRecipeJson(r))
+            }
+            "add" -> {
+                if (tokens.size < 4) {
+                    terminalView.appendOutput("[err] usage: cmd add <cat.name> <uri|share|shortcut|app|macro|sh> \"<target>\" [--tier=...] [--desc=\"...\"] [--confirm]")
+                    return
+                }
+                val id = tokens[1].lowercase(Locale.ROOT)
+                val type = tokens[2].lowercase(Locale.ROOT)
+                val target = tokens[3]
+                if (!ScarletRecipes.isValidId(id)) {
+                    terminalView.appendOutput("[err] invalid recipe id '$id' (expected cat.name, lowercase)")
+                    return
+                }
+                if (type !in ScarletRecipes.VALID_TYPES) {
+                    terminalView.appendOutput("[err] invalid type '$type' (use: uri|share|shortcut|app|macro|sh)")
+                    return
+                }
+                var tier = if (type == "macro" || type == "sh") "HEADLESS" else if (type == "app") "APP" else "LINK"
+                var desc = ""
+                var confirm = false
+                for (flag in tokens.drop(4)) {
+                    when {
+                        flag.startsWith("--tier=", true) -> {
+                            val tv = flag.substring(7).uppercase(Locale.ROOT)
+                            if (tv in ScarletRecipes.VALID_TIERS) tier = tv
+                        }
+                        flag.startsWith("--desc=", true) -> desc = flag.substring(7)
+                        flag.equals("--confirm", true) -> confirm = true
+                    }
+                }
+                val (cat, name) = id.split('.', limit = 2)
+                val recipe = ScarletRecipes.Recipe(
+                    id = id, cat = cat, name = name, type = type, target = target,
+                    tier = tier, desc = desc, example = id, confirm = confirm, builtin = false
+                )
+                if (recipes.put(recipe)) {
+                    terminalView.appendOutput("[ok] saved recipe $id ($type [$tier])")
+                } else {
+                    terminalView.appendOutput("[err] failed to save recipe (max 200 reached?)")
+                }
+            }
+            "rm", "del" -> {
+                val id = tokens.getOrNull(1).orEmpty().lowercase(Locale.ROOT)
+                if (id.isEmpty()) {
+                    terminalView.appendOutput("[err] usage: cmd rm <cat.name>")
+                    return
+                }
+                if (recipes.remove(id)) terminalView.appendOutput("[ok] removed recipe $id")
+                else terminalView.appendOutput("[err] recipe not found: $id")
+            }
+            "run" -> {
+                val id = tokens.getOrNull(1).orEmpty().lowercase(Locale.ROOT)
+                val r = recipes.get(id)
+                if (r == null) {
+                    terminalView.appendOutput("[err] recipe not found: $id")
+                    return
+                }
+                val argsStr = tokens.drop(2).joinToString(" ")
+                runRecipeEntry(r, argsStr, callerDepth)
+            }
+            "seed" -> {
+                val pack = tokens.getOrNull(1)?.lowercase(Locale.ROOT).orEmpty()
+                if (pack == "comm" || pack.isEmpty()) {
+                    val added = recipes.seedCommPack()
+                    terminalView.appendOutput("[ok] comm seed complete ($added added, ${recipes.list("comm").size} total)")
+                } else {
+                    terminalView.appendOutput("[err] unknown seed pack: $pack (available: comm)")
+                }
+            }
+            else -> terminalView.appendOutput("[err] unknown cmd subcommand '$sub' (try: cmd --help)")
+        }
+    }
+
+    private fun runRecipeEntry(r: ScarletRecipes.Recipe, argsStr: String, callerDepth: Int) {
+        if (r.confirm) {
+            pendingConfirmCmd = "__RECIPE__:${r.id}|$argsStr"
+            terminalView.appendOutput("[warn] confirm running ${r.id}? type y or n")
+            terminalView.setContextHint("recipe ${r.id} confirm [y/N] or ESC")
+            return
+        }
+        executeRecipeConfirmed(r, argsStr, callerDepth)
+    }
+
+    private fun executeRecipeConfirmed(r: ScarletRecipes.Recipe, argsStr: String, callerDepth: Int) {
+        val args = ScarletRecipes.tokenizeArgs(argsStr)
+        val gatedSet = prefs.getGatedPackages()
+        when (r.type) {
+            "uri" -> {
+                val uri = ScarletRecipes.substituteTemplate(r.target, args, uriEncode = true)
+                val (_, msg) = actions.launchRecipeUri(uri)
+                terminalView.appendOutput(msg)
+            }
+            "share" -> {
+                val text = args.joinToString(" ")
+                val (_, msg) = actions.launchRecipeShare(r.target, text)
+                terminalView.appendOutput(msg)
+            }
+            "shortcut" -> {
+                val parts = r.target.split(':', limit = 2)
+                val pkg = parts[0].trim()
+                val scQuery = ScarletRecipes.substituteTemplate(parts.getOrElse(1) { "" }, args, uriEncode = false)
+                if (actions.isEffectivelyGated(pkg, gatedSet, prefs.autoGateGames)) {
+                    promptGate(PendingGate.LaunchApp(InstalledApp(actions.appLabelForPackage(pkg), pkg)), "UNLOCK TO OPEN: $pkg")
+                    return
+                }
+                val (_, msg) = actions.launchRecipeShortcut(pkg, scQuery)
+                terminalView.appendOutput(msg)
+            }
+            "app" -> {
+                val pkg = r.target.trim()
+                if (actions.isEffectivelyGated(pkg, gatedSet, prefs.autoGateGames)) {
+                    promptGate(PendingGate.LaunchApp(InstalledApp(actions.appLabelForPackage(pkg), pkg)), "UNLOCK TO OPEN: ${actions.appLabelForPackage(pkg).lowercase(Locale.ROOT)}")
+                    return
+                }
+                handleOpenResult(actions.launchPackageApp(pkg), "open")
+            }
+            "macro" -> {
+                val expanded = ScarletRecipes.substituteTemplate(r.target, args, uriEncode = false).trim()
+                executeCommand(expanded, depth = callerDepth + 1)
+            }
+            "sh" -> {
+                val shCmd = ScarletRecipes.substituteTemplate(r.target, args, uriEncode = false).trim()
+                val appCtx = applicationContext
+                terminalView.appendOutput("running sh: $shCmd")
+                Thread {
+                    val out = ScarletShizuku.run(appCtx, shCmd)
+                    runOnUiThread { if (!destroyedFlag) terminalView.appendOutput(out) }
+                }.start()
             }
         }
     }

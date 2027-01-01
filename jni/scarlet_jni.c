@@ -221,3 +221,37 @@ Java_dev_scarlet_shell_ScarletNative_nativeLastTrapMsg(JNIEnv *env, jclass clazz
     }
     return (*env)->NewStringUTF(env, msg);
 }
+
+JNIEXPORT jint JNICALL
+Java_dev_scarlet_shell_ScarletNative_nativeSynthClick(
+    JNIEnv *env,
+    jclass clazz,
+    jint preset,
+    jint sampleRate,
+    jint keyKind,
+    jbyteArray outBuf
+) {
+    (void)clazz;
+    if (outBuf == NULL || preset <= 0 || preset > 5) {
+        return 0;
+    }
+    jsize outLen = (*env)->GetArrayLength(env, outBuf);
+    if (outLen < 4 || outLen > SCARLET_MAX_OUT_LEN) {
+        return 0;
+    }
+    jbyte *outPtr = (*env)->GetByteArrayElements(env, outBuf, NULL);
+    if (outPtr == NULL) {
+        return 0;
+    }
+    ensure_blood_thread();
+    uint64_t written = scarlet_synth_click(
+        (uint64_t)preset,
+        (uint64_t)(sampleRate > 0 ? sampleRate : 22050),
+        (uint64_t)(keyKind >= 0 ? keyKind : 0),
+        (uint8_t *)outPtr,
+        (size_t)outLen
+    );
+    int32_t trap = (written == 0) ? blood_last_trap_code() : 0;
+    (*env)->ReleaseByteArrayElements(env, outBuf, outPtr, (trap != 0) ? JNI_ABORT : 0);
+    return (trap != 0) ? 0 : (jint)written;
+}

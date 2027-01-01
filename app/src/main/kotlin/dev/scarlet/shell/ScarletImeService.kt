@@ -24,12 +24,18 @@ import android.widget.FrameLayout
 class ScarletImeService : InputMethodService() {
     private var imeView: ScarletImeView? = null
     private var container: FrameLayout? = null
+    private var soundEngine: ScarletSoundEngine? = null
     private var manualMode: ScarletImeView.Mode = ScarletImeView.Mode.SHELL
 
     override fun onCreateInputView(): View {
         val wrap = FrameLayout(this).apply {
             setBackgroundColor(ScarletPalette.BLACK)
         }
+
+        val engine = ScarletSoundEngine(this)
+        val prefs = ScarletPrefs(this)
+        engine.setPreset(prefs.kbSound)
+        soundEngine = engine
 
         val view = ScarletImeView(this, object : ScarletImeView.KeyListener {
             override fun onText(text: String) {
@@ -112,6 +118,9 @@ class ScarletImeService : InputMethodService() {
             mode = manualMode
             showModeCycleKey = true
             showHideKey = true
+            hapticsEnabled = prefs.hapticsEnabled
+            popupEnabled = prefs.kbPopup
+            soundEngine = engine
         }
 
         val kbHeight = ScarletPalette.recommendedKeyboardHeightPx(this)
@@ -140,6 +149,11 @@ class ScarletImeService : InputMethodService() {
             variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD
         val noPersonalized = ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
 
+        val prefs = ScarletPrefs(this)
+        soundEngine?.setPreset(prefs.kbSound)
+        view.hapticsEnabled = prefs.hapticsEnabled
+        view.popupEnabled = prefs.kbPopup
+
         val lockInput = isPassword || noPersonalized
         view.isSystemPasswordMode = lockInput
         view.mode = if (lockInput) ScarletImeView.Mode.LOCK else manualMode
@@ -160,6 +174,13 @@ class ScarletImeService : InputMethodService() {
     override fun onFinishInputView(finishingInput: Boolean) {
         imeView?.resetTransientModifiers()
         super.onFinishInputView(finishingInput)
+    }
+
+    override fun onDestroy() {
+        imeView?.dismissPopupImmediate()
+        soundEngine?.release()
+        soundEngine = null
+        super.onDestroy()
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false

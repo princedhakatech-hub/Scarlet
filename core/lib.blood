@@ -57,6 +57,7 @@ namespace scarlet_core
 //  49 = ACTION_GATE            (payload: "list"|"gate <app>"|"gate games on|off"|"allow <app>")
 //  50 = ACTION_PROMPT          (payload: "status"|"reset"|<utf8 symbol/emoji>)
 //  51 = ACTION_COMMANDS        (payload: "" | <1..9|category|all|cmd>)
+//  52 = ACTION_CMD             (payload: "--help"|"ls"|"cats"|"cat <id>"|"add ..."|"rm <id>"|"run ..."|"seed comm"|"exec:<full>")
 
 const MAX_INPUT_BYTES: u64 = 256u64
 const MAX_PROGRESS_IDX: u64 = 0x7FFF_FFFFu64
@@ -144,10 +145,48 @@ fn pack(action: u64, src: [u8], mut out: [u8]) -> u64 {
     (action << 32u64) | n
 }
 
+fn is_recipe_dot_cmd(tok: [u8]) -> bool {
+    if tok.len() < 3u64 { return false }
+    let first = tok[0u64]
+    let first_ok = (first >= 97u8 && first <= 122u8) || (first >= 65u8 && first <= 90u8)
+    if !first_ok { return false }
+    let dot_idx: u64 = 0u64
+    let dots: u64 = 0u64
+    let i: u64 = 0u64
+    while i < tok.len() {
+        let b = tok[i]
+        if b == 46u8 {
+            dots = dots + 1u64
+            dot_idx = i
+        } else {
+            let is_alnum = (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8)
+            let is_sep = b == 95u8 || b == 45u8
+            if !is_alnum && !is_sep { return false }
+        }
+        i = i + 1u64
+    }
+    dots == 1u64 && dot_idx >= 1u64 && dot_idx + 1u64 < tok.len()
+}
+
+fn pack_prefixed(action: u64, prefix: [u8], src: [u8], mut out: [u8]) -> u64 {
+    let pn = copy_into(prefix, mut out)
+    if pn >= out.len() {
+        return (action << 32u64) | pn
+    }
+    let rem = out.len() - pn
+    let sn = if src.len() < rem { src.len() } else { rem }
+    let i: u64 = 0u64
+    while i < sn {
+        out[pn + i] = src[i]
+        i = i + 1u64
+    }
+    (action << 32u64) | (pn + sn)
+}
+
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.15", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.16", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
@@ -202,6 +241,12 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         }
         if eq_bytes_ci(tok1, "commands") || eq_bytes_ci(tok1, "cmds") || eq_bytes_ci(tok1, "man") {
             return pack(51u64, "", mut out)
+        }
+        if eq_bytes_ci(tok1, "cmd") {
+            return pack(52u64, "--help", mut out)
+        }
+        if is_recipe_dot_cmd(tok1) {
+            return pack_prefixed(52u64, "exec:", cmd, mut out)
         }
         if eq_bytes_ci(tok1, "config") || eq_bytes_ci(tok1, "cfg") {
             return pack(22u64, "", mut out)
@@ -290,7 +335,13 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         if eq_bytes_ci(tok1, "allow") {
             return pack(8u64, "usage: allow <app>", mut out)
         }
-        if eq_bytes_ci(tok1, "commands") || eq_bytes_ci(tok1, "cmds") || eq_bytes_ci(tok1, "man") || eq_bytes_ci(tok1, "help") {
+        if eq_bytes_ci(tok1, "cmd") {
+        return pack(52u64, rest1, mut out)
+    }
+    if is_recipe_dot_cmd(tok1) {
+        return pack_prefixed(52u64, "exec:", cmd, mut out)
+    }
+    if eq_bytes_ci(tok1, "commands") || eq_bytes_ci(tok1, "cmds") || eq_bytes_ci(tok1, "man") || eq_bytes_ci(tok1, "help") {
         return pack(51u64, rest1, mut out)
     }
     if eq_bytes_ci(tok1, "prompt") {
@@ -472,6 +523,12 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
     if eq_bytes_ci(tok1, "allow") {
         return pack(49u64, cmd, mut out)
     }
+    if eq_bytes_ci(tok1, "cmd") {
+        return pack(52u64, rest1, mut out)
+    }
+    if is_recipe_dot_cmd(tok1) {
+        return pack_prefixed(52u64, "exec:", cmd, mut out)
+    }
     if eq_bytes_ci(tok1, "commands") || eq_bytes_ci(tok1, "cmds") || eq_bytes_ci(tok1, "man") || eq_bytes_ci(tok1, "help") {
         return pack(51u64, rest1, mut out)
     }
@@ -539,7 +596,10 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         if rest2.len() == 0u64 && eq_bytes_ci(tok2, "shell") {
             return pack(15u64, "shell", mut out)
         }
-        return pack(8u64, "usage: kb shell|code", mut out)
+        if eq_bytes_ci(tok2, "sound") || eq_bytes_ci(tok2, "popup") || eq_bytes_ci(tok2, "status") {
+            return pack(15u64, rest1, mut out)
+        }
+        return pack(8u64, "usage: kb shell|code|sound <preset>|popup on|off|status", mut out)
     }
     if eq_bytes_ci(tok1, "locklen") {
         if rest2.len() == 0u64 {
@@ -616,6 +676,148 @@ pub fn scarlet_lock_progress(target: [u8], typed: [u8]) -> u32 {
         return 0x8000_0000u32 | MAX_PROGRESS_IDX.to_u32()
     }
     i.to_u32()
+}
+
+// Pure integer-only Blood DSP synthesizer for mechanical keyboard clicks.
+// Writes signed 16-bit little-endian mono PCM into `mut out`, returns byte count.
+//   preset:   0=off, 1=blood, 2=mech, 3=type, 4=pulse, 5=soft
+//   key_kind: 0=normal, 1=space, 2=enter, 3=backspace
+@export("scarlet_synth_click")
+pub fn scarlet_synth_click(preset: u64, sample_rate: u64, key_kind: u64, mut out: [u8]) -> u64 {
+    if preset == 0u64 || preset > 5u64 || out.len() < 4u64 {
+        return 0u64
+    }
+    let sr: u64 = if sample_rate >= 8000u64 && sample_rate <= 48000u64 { sample_rate } else { 22050u64 }
+
+    let base_ms: u64 = 22u64
+    let base_hz: u64 = 240u64
+    let noise_mix: u64 = 45u64
+    let body_mix: u64 = 75u64
+    let decay_div: i64 = 160i64
+    let gain_pct: i64 = 70i64
+
+    if preset == 1u64 {
+        // blood — warm muted deep crimson thock
+        base_ms = 24u64
+        base_hz = 185u64
+        noise_mix = 38u64
+        body_mix = 90u64
+        decay_div = 150i64
+        gain_pct = 75i64
+    }
+    if preset == 2u64 {
+        // mech — sharp tactile snap + resonant body tick
+        base_ms = 20u64
+        base_hz = 520u64
+        noise_mix = 95u64
+        body_mix = 68u64
+        decay_div = 110i64
+        gain_pct = 80i64
+    }
+    if preset == 3u64 {
+        // type — crisp typewriter clack
+        base_ms = 22u64
+        base_hz = 780u64
+        noise_mix = 115u64
+        body_mix = 55u64
+        decay_div = 100i64
+        gain_pct = 78i64
+    }
+    if preset == 4u64 {
+        // pulse — sci-fi micro chirp
+        base_ms = 19u64
+        base_hz = 920u64
+        noise_mix = 25u64
+        body_mix = 95u64
+        decay_div = 130i64
+        gain_pct = 62i64
+    }
+    if preset == 5u64 {
+        // soft — whisper OLED pop
+        base_ms = 16u64
+        base_hz = 310u64
+        noise_mix = 20u64
+        body_mix = 60u64
+        decay_div = 95i64
+        gain_pct = 45i64
+    }
+
+    if key_kind == 1u64 {
+        // space — lower, fuller, slightly longer
+        base_ms = base_ms + 8u64
+        base_hz = (base_hz * 72u64) / 100u64
+    }
+    if key_kind == 2u64 {
+        // enter — deeper double-body thock
+        base_ms = base_ms + 10u64
+        base_hz = (base_hz * 80u64) / 100u64
+    }
+    if key_kind == 3u64 {
+        // backspace — tight higher tick
+        if base_ms > 4u64 { base_ms = base_ms - 4u64 }
+        base_hz = (base_hz * 128u64) / 100u64
+    }
+
+    let max_samples: u64 = out.len() / 2u64
+    let samples: u64 = (sr * base_ms) / 1000u64
+    if samples > max_samples { samples = max_samples }
+    if samples == 0u64 { return 0u64 }
+
+    let trans_len: u64 = (sr * 3u64) / 1000u64
+    if trans_len < 16u64 { trans_len = 16u64 }
+    let second_hit: u64 = (sr * 9u64) / 1000u64
+
+    let lfsr: u64 = 0xACE1u64 ^ (preset * 257u64) ^ (key_kind * 4099u64)
+    let phase: u64 = 0u64
+    let step: u64 = (base_hz * 65536u64) / sr
+    let env: i64 = 1024i64
+
+    let i: u64 = 0u64
+    while i < samples {
+        let bit: u64 = ((lfsr >> 0u64) ^ (lfsr >> 2u64) ^ (lfsr >> 3u64) ^ (lfsr >> 5u64)) & 1u64
+        lfsr = (lfsr >> 1u64) | (bit << 15u64)
+        let n_raw: i64 = (lfsr & 0x3FFFu64).to_i64() - 8192i64
+
+        let p: u64 = phase & 0xFFFFu64
+        let tri: i64 = if p < 32768u64 { p.to_i64() - 16384i64 } else { 49152i64 - p.to_i64() }
+        phase = (phase + step) & 0xFFFFu64
+        if preset == 4u64 && step > 200u64 {
+            step = step - 2u64
+        }
+
+        let n_env: i64 = if i < trans_len {
+            ((trans_len - i) * 1024u64 / trans_len).to_i64()
+        } else if key_kind == 2u64 && i >= second_hit && i < second_hit + trans_len {
+            ((second_hit + trans_len - i) * 620u64 / trans_len).to_i64()
+        } else {
+            0i64
+        }
+
+        let n_sig: i64 = (n_raw * n_env * noise_mix.to_i64()) / (1024i64 * 100i64)
+        let b_sig: i64 = (tri * env * body_mix.to_i64()) / (1024i64 * 100i64)
+        let mixed: i64 = ((n_sig + b_sig) * gain_pct) / 100i64
+
+        let clamped: i64 = if mixed > 28000i64 {
+            28000i64
+        } else if mixed < -28000i64 {
+            -28000i64
+        } else {
+            mixed
+        }
+
+        let uval: u64 = if clamped < 0i64 { (clamped + 65536i64).to_u64() } else { clamped.to_u64() }
+        let idx: u64 = i * 2u64
+        out[idx] = (uval & 0xFFu64).to_u8()
+        out[idx + 1u64] = ((uval >> 8u64) & 0xFFu64).to_u8()
+
+        if env > 0i64 {
+            let drop: i64 = env / decay_div + 1i64
+            env = if env > drop { env - drop } else { 0i64 }
+        }
+        i = i + 1u64
+    }
+
+    samples * 2u64
 }
 
 // Pure Blood unit tests (executed via `blood test` on CI or host with linker).
@@ -729,6 +931,37 @@ test "open preserves payload casing and locklen validates bounds" {
     assert eq_bytes_exact(out[0u64..(hp_py & 0xFFFF_FFFFu64)], "pay")
     assert (scarlet_route("gate games off", mut out) >> 32u64) == 49u64
     assert (scarlet_route("HELP", mut out) >> 32u64) == 0u64
+    let cmd_h = scarlet_route("cmd", mut out)
+    assert (cmd_h >> 32u64) == 52u64
+    assert eq_bytes_exact(out[0u64..(cmd_h & 0xFFFF_FFFFu64)], "--help")
+    let cmd_ls = scarlet_route("cmd ls", mut out)
+    assert (cmd_ls >> 32u64) == 52u64
+    assert eq_bytes_exact(out[0u64..(cmd_ls & 0xFFFF_FFFFu64)], "ls")
+    assert (scarlet_route("cmd add comm.tg uri \"https://t.me/{1}\"", mut out) >> 32u64) == 52u64
+    let ct_tg = scarlet_route("comm.tg @alice", mut out)
+    assert (ct_tg >> 32u64) == 52u64
+    assert eq_bytes_exact(out[0u64..(ct_tg & 0xFFFF_FFFFu64)], "exec:comm.tg @alice")
+    let ct_mt = scarlet_route("comm.meet", mut out)
+    assert (ct_mt >> 32u64) == 52u64
+    assert eq_bytes_exact(out[0u64..(ct_mt & 0xFFFF_FFFFu64)], "exec:comm.meet")
+    assert (scarlet_route("kb sound mech", mut out) >> 32u64) == 15u64
+    assert (scarlet_route("kb popup off", mut out) >> 32u64) == 15u64
+}
+
+test "blood synth click generates valid 16-bit PCM" {
+    let pcm: [u8; 4096] = [0u8; 4096]
+    assert scarlet_synth_click(0u64, 22050u64, 0u64, mut pcm) == 0u64
+    let n1 = scarlet_synth_click(1u64, 22050u64, 0u64, mut pcm)
+    assert n1 > 0u64 && n1 <= 4096u64 && (n1 & 1u64) == 0u64
+    let nonzero: bool = false
+    let k: u64 = 0u64
+    while k < n1 {
+        if pcm[k] != 0u8 { nonzero = true }
+        k = k + 1u64
+    }
+    assert nonzero
+    let n2 = scarlet_synth_click(2u64, 22050u64, 2u64, mut pcm)
+    assert n2 > n1 && (n2 & 1u64) == 0u64
 }
 
 test "lock checker is case sensitive and rejects empty target" {

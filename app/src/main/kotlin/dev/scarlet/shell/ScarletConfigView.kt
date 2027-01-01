@@ -23,6 +23,7 @@ class ScarletConfigView(
     private val availableUpdateProvider: () -> String? = { null },
     private val onUpdateAction: () -> Unit = {},
     private val onRequireGate: (String) -> Unit = {},
+    private val onSoundPreview: () -> Unit = {},
     private val onClose: () -> Unit
 ) : LinearLayout(context) {
 
@@ -101,6 +102,19 @@ class ScarletConfigView(
         }
         addOptionRow("keyboard row", prefs.keyboardMode.uppercase()) {
             prefs.keyboardMode = if (prefs.keyboardMode == "shell") "code" else "shell"
+            onSettingsChanged()
+            rebuild()
+        }
+        addOptionRow("kb click sound", prefs.kbSound.uppercase()) {
+            val presets = ScarletSoundEngine.PRESETS
+            val idx = presets.indexOf(prefs.kbSound)
+            prefs.kbSound = presets[(idx + 1) % presets.size]
+            onSettingsChanged()
+            onSoundPreview()
+            rebuild()
+        }
+        addOptionRow("kb key popup", onOff(prefs.kbPopup)) {
+            prefs.kbPopup = !prefs.kbPopup
             onSettingsChanged()
             rebuild()
         }

@@ -476,6 +476,77 @@ class SystemActions(private val context: Context) {
 
     fun launchDialer(): Boolean = tryStart(Intent(Intent.ACTION_DIAL))
 
+    /** Safe primitive runner for `cmd` recipes: supports tel:, mailto:, sms:, https:, http:, geo:, google.navigation:. */
+    fun launchRecipeUri(rawUri: String): Pair<Boolean, String> {
+        val uriStr = rawUri.trim()
+        val lower = uriStr.lowercase(Locale.ROOT)
+        val allowed = listOf("https://", "http://", "tel:", "mailto:", "sms:", "geo:", "google.navigation:")
+        if (allowed.none { lower.startsWith(it) }) {
+            return false to "[err] blocked URI scheme (allowed: https, http, tel, mailto, sms, geo)"
+        }
+        val action = when {
+            lower.startsWith("tel:") -> Intent.ACTION_DIAL
+            lower.startsWith("sms:") || lower.startsWith("mailto:") -> Intent.ACTION_SENDTO
+            else -> Intent.ACTION_VIEW
+        }
+        val ok = tryStart(Intent(action, Uri.parse(uriStr)))
+        return if (ok) true to "running: $uriStr" else false to "[err] no app handles $uriStr"
+    }
+
+    /** Safe primitive runner for `cmd` share recipes (`ACTION_SEND` text/plain). */
+    fun launchRecipeShare(pkg: String, text: String): Pair<Boolean, String> {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+            if (pkg.isNotBlank()) setPackage(pkg)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            val chosen = if (pkg.isBlank()) Intent.createChooser(intent, "Share via").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            } else intent
+            context.startActivity(chosen)
+            true to "sharing to ${pkg.ifBlank { "chooser" }}..."
+        } catch (_: Throwable) {
+            false to "[err] no app accepts share (${pkg.ifBlank { "text/plain" }})"
+        }
+    }
+
+    /** Safe primitive runner for `cmd` shortcut recipes via LauncherApps. */
+    fun launchRecipeShortcut(pkg: String, query: String): Pair<Boolean, String> {
+        val q = query.trim().lowercase(Locale.ROOT)
+        val launched = try {
+            val la = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+            if (la != null) {
+                val sq = LauncherApps.ShortcutQuery().apply {
+                    setPackage(pkg)
+                    setQueryFlags(
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                            LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC
+                    )
+                }
+                val sc = la.getShortcuts(sq, Process.myUserHandle()).orEmpty().firstOrNull { s ->
+                    val hay = listOfNotNull(s.id, s.shortLabel?.toString(), s.longLabel?.toString())
+                        .joinToString(" ").lowercase(Locale.ROOT)
+                    q.isEmpty() || hay.contains(q)
+                }
+                if (sc != null) {
+                    la.startShortcut(sc, null, null)
+                    true
+                } else false
+            } else false
+        } catch (_: Throwable) {
+            false
+        }
+        return if (launched) true to "launching shortcut '$query' ($pkg)..."
+        else false to "[err] shortcut '$query' not found on $pkg"
+    }
+
+    fun launchPackageApp(pkg: String): OpenResult {
+        val label = appLabelForPackage(pkg)
+        return launchApp(InstalledApp(label, pkg))
+    }
+
     fun openUrl(raw: String): Boolean {
         val trimmed = raw.trim()
         val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"

@@ -58,6 +58,9 @@ class ScarletPrefs(context: Context) {
         private const val KEY_AUTO_GATE_GAMES = "auto_gate_games"
         private const val KEY_DEFAULT_PAY_PKG = "default_pay_pkg"
         private const val KEY_PROMPT_SYMBOL = "prompt_symbol"
+        private const val KEY_KB_SOUND = "kb_sound"
+        private const val KEY_KB_POPUP = "kb_popup"
+        private const val KEY_RECIPES_SEEDED_V1 = "recipes_seeded_v1"
 
         val PROMPT_PRESETS: List<String> = listOf(">", "$", "₹", "#", "λ", "»", "→", "€", "⚡", "🩸")
 
@@ -200,6 +203,23 @@ class ScarletPrefs(context: Context) {
     var promptSymbol: String
         get() = sanitizePromptSymbol(safeString(KEY_PROMPT_SYMBOL, ">"))
         set(value) = prefs.edit().putString(KEY_PROMPT_SYMBOL, sanitizePromptSymbol(value)).apply()
+
+    var kbSound: String
+        get() = safeString(KEY_KB_SOUND, "blood").let {
+            if (it in ScarletSoundEngine.PRESETS) it else "blood"
+        }
+        set(value) {
+            val clean = if (value.lowercase() in ScarletSoundEngine.PRESETS) value.lowercase() else "blood"
+            prefs.edit().putString(KEY_KB_SOUND, clean).apply()
+        }
+
+    var kbPopup: Boolean
+        get() = safeBool(KEY_KB_POPUP, true)
+        set(value) = prefs.edit().putBoolean(KEY_KB_POPUP, value).apply()
+
+    var recipesSeededV1: Boolean
+        get() = safeBool(KEY_RECIPES_SEEDED_V1, false)
+        set(value) = prefs.edit().putBoolean(KEY_RECIPES_SEEDED_V1, value).apply()
 
     fun getGatedPackages(): MutableSet<String> {
         if (!prefs.contains(KEY_GATED_PACKAGES_JSON)) {

@@ -12,7 +12,8 @@ object ScarletBackup {
     fun buildJson(
         prefs: ScarletPrefs,
         notes: ScarletNotes,
-        scripts: ScarletScripts
+        scripts: ScarletScripts,
+        recipes: ScarletRecipes? = null
     ): String {
         val root = JSONObject()
         root.put("schema", SCHEMA_VERSION)
@@ -31,6 +32,9 @@ object ScarletBackup {
         root.put("default_pay_pkg", prefs.defaultPayPkg)
         root.put("auto_gate_games", prefs.autoGateGames)
         root.put("prompt_symbol", prefs.promptSymbol)
+        root.put("kb_sound", prefs.kbSound)
+        root.put("kb_popup", prefs.kbPopup)
+        if (recipes != null) root.put("recipes", recipes.exportJsonArray())
 
         val gatedArr = org.json.JSONArray()
         for (pkg in prefs.getGatedPackages().sorted()) gatedArr.put(pkg)
@@ -59,7 +63,8 @@ object ScarletBackup {
         rawJson: String,
         prefs: ScarletPrefs,
         notes: ScarletNotes,
-        scripts: ScarletScripts
+        scripts: ScarletScripts,
+        recipes: ScarletRecipes? = null
     ): String {
         val root = try {
             JSONObject(rawJson)
@@ -91,6 +96,8 @@ object ScarletBackup {
         if (root.has("default_pay_pkg")) prefs.defaultPayPkg = root.optString("default_pay_pkg", "")
         if (root.has("auto_gate_games")) prefs.autoGateGames = root.optBoolean("auto_gate_games", true)
         if (root.has("prompt_symbol")) prefs.promptSymbol = ScarletPrefs.sanitizePromptSymbol(root.optString("prompt_symbol", ">"))
+        if (root.has("kb_sound")) prefs.kbSound = root.optString("kb_sound", "blood")
+        if (root.has("kb_popup")) prefs.kbPopup = root.optBoolean("kb_popup", true)
         root.optJSONArray("gated_packages")?.let { arr ->
             val restored = mutableSetOf<String>()
             for (i in 0 until minOf(arr.length(), 100)) {
@@ -148,6 +155,10 @@ object ScarletBackup {
             }
         }
 
-        return "[ok] restored: $restoredAliases aliases, $restoredMacros macros, $restoredNotes notes, $restoredScripts scripts"
+        val restoredRecipes = if (recipes != null) {
+            root.optJSONArray("recipes")?.let { recipes.importJsonArray(it) } ?: 0
+        } else 0
+
+        return "[ok] restored: $restoredAliases aliases, $restoredMacros macros, $restoredNotes notes, $restoredScripts scripts, $restoredRecipes recipes"
     }
 }

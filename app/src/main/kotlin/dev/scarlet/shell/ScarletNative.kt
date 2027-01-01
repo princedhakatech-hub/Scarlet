@@ -64,6 +64,7 @@ object ScarletNative {
     const val ACTION_GATE = 49
     const val ACTION_PROMPT = 50
     const val ACTION_COMMANDS = 51
+    const val ACTION_CMD = 52
 
     private const val TRAP_SENTINEL = -1L
     private const val MAX_CONSECUTIVE_TRAPS = 3
@@ -112,6 +113,23 @@ object ScarletNative {
     @JvmStatic private external fun nativeCoreVersion(outBuf: ByteArray): Int
     @JvmStatic private external fun nativeLastTrapCode(): Int
     @JvmStatic private external fun nativeLastTrapMsg(): String
+    @JvmStatic private external fun nativeSynthClick(preset: Int, sampleRate: Int, keyKind: Int, outBuf: ByteArray): Int
+
+    /** Synthesizes a 16-bit LE mono PCM click waveform directly via Blood's native DSP. */
+    fun synthClick(preset: Int, sampleRate: Int, keyKind: Int, outBuf: ByteArray): Int {
+        if (!isNativeReady || preset <= 0 || outBuf.size < 4) return 0
+        return try {
+            nativeSynthClick(preset, sampleRate, keyKind, outBuf)
+        } catch (t: Throwable) {
+            lastTrapSummary = "synthClick exc: ${t.message ?: t.javaClass.simpleName}"
+            0
+        }
+    }
+
+    private fun isRecipeDotCmd(tok: String): Boolean =
+        RECIPE_DOT_REGEX.matches(tok)
+
+    private val RECIPE_DOT_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_-]*\\.[a-zA-Z0-9_-]+$")
 
     private fun recordTrap(context: String) {
         val code = runCatching { nativeLastTrapCode() }.getOrDefault(-1)
@@ -297,9 +315,11 @@ object ScarletNative {
                 "open" -> RouteResult(ACTION_UNKNOWN, "usage: open <app>", false)
                 "torch", "flash" -> RouteResult(ACTION_TORCH_TOGGLE, "", false)
                 "info" -> RouteResult(ACTION_UNKNOWN, "usage: info <app>", false)
-                "kb" -> RouteResult(ACTION_UNKNOWN, "usage: kb shell|code", false)
+                "kb" -> RouteResult(ACTION_UNKNOWN, "usage: kb shell|code|sound <preset>|popup on|off|status", false)
                 "locklen" -> RouteResult(ACTION_UNKNOWN, "usage: locklen <12..64>", false)
-                else -> RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)
+                "cmd" -> RouteResult(ACTION_CMD, "--help", false)
+                else -> if (isRecipeDotCmd(t1)) RouteResult(ACTION_CMD, "exec:$trimmed", false)
+                else RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)
             }
         }
 
@@ -332,6 +352,7 @@ object ScarletNative {
             else RouteResult(ACTION_GATE, trimmed, false)
             "allow" -> RouteResult(ACTION_GATE, trimmed, false)
             "commands", "cmds", "man", "help" -> RouteResult(ACTION_COMMANDS, rest1, false)
+            "cmd" -> RouteResult(ACTION_CMD, rest1, false)
             "prompt" -> if (parts.size == 2 && t2 == "reset") RouteResult(ACTION_PROMPT, "reset", false)
             else RouteResult(ACTION_PROMPT, rest1, false)
             "script" -> RouteResult(ACTION_SCRIPT, rest1, false)
@@ -357,7 +378,8 @@ object ScarletNative {
             "kb" -> when {
                 parts.size == 2 && t2 == "code" -> RouteResult(ACTION_KB_MODE, "code", false)
                 parts.size == 2 && t2 == "shell" -> RouteResult(ACTION_KB_MODE, "shell", false)
-                else -> RouteResult(ACTION_UNKNOWN, "usage: kb shell|code", false)
+                t2 in setOf("sound", "popup", "status") -> RouteResult(ACTION_KB_MODE, rest1, false)
+                else -> RouteResult(ACTION_UNKNOWN, "usage: kb shell|code|sound <preset>|popup on|off|status", false)
             }
             "locklen" -> {
                 val n = if (parts.size == 2) t2.toIntOrNull() else null
@@ -376,7 +398,8 @@ object ScarletNative {
                 (t2 == "-y" || t2 == "now") && parts.size == 2 -> RouteResult(ACTION_UPDATE, "yes", false)
                 else -> RouteResult(ACTION_UNKNOWN, "usage: update [-y | now | check [--fresh]]", false)
             }
-            else -> RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)
+            else -> if (isRecipeDotCmd(t1)) RouteResult(ACTION_CMD, "exec:$trimmed", false)
+            else RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)
         }
     }
 }

@@ -7,10 +7,8 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -33,11 +31,10 @@ class TerminalView(
     private val onHistoryUp: () -> String?,
     private val onHistoryDown: () -> String?,
     private val onAppCompletions: (String) -> List<String> = { emptyList() },
+    private val onExtraCompletions: () -> List<String> = { emptyList() },
     private val onResetInteraction: () -> Unit = {},
     private val onOpenDrawer: () -> Unit = {},
     private val onSessionShortcut: (String) -> Unit = {}, // "new", "next", "close"
-    private val onQuickPhone: () -> Unit = {},
-    private val onQuickCamera: () -> Unit = {},
     private val onScrollbackCleared: () -> Unit = {}
 ) : LinearLayout(context) {
 
@@ -85,8 +82,6 @@ class TerminalView(
     private val previewLine: TextView
     private val hintDivider: View
     private val hintRow: LinearLayout
-    private val quickPhoneBox: FrameLayout
-    private val quickCamBox: FrameLayout
     private val hintLine: TextView
     val imeView: ScarletImeView
 
@@ -103,8 +98,8 @@ class TerminalView(
         "note", "notes", "code ", "hud ", "hud clear", "timer ",
         "drawer", "setup", "stats", "diag",
         "sysinfo", "si", "lock", "locklen ", "relock ",
-        "clear", "cls", "help", "commands", "cmds", "man ", "wifi", "bt", "bluetooth", "data",
-        "dnd", "display", "sound", "kb code", "kb shell", "ime setup",
+        "clear", "cls", "help", "commands", "cmds", "man ", "cmd", "cmd ls", "cmd cats", "cmd cat ", "cmd add ", "cmd rm ", "cmd run ", "cmd seed comm", "cmd --help", "wifi", "bt", "bluetooth", "data",
+        "dnd", "display", "sound", "kb code", "kb shell", "kb sound ", "kb popup ", "kb status", "ime setup",
         "settings", "settings home", "exit-launcher",
         "update", "update -y", "update now", "update check", "update check --fresh",
         "alias ", "aliases", "unalias ", "macro ", "macros", "unmacro ",
@@ -227,28 +222,24 @@ class TerminalView(
         hintDivider = ScarletPalette.dividerLine(context)
         addView(hintDivider, LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
 
-        // Compact bottom utility row right above keyboard: [PHONE]  hint/preview  [CAM]
+        // Clean full-width bottom hint row directly above keyboard (zero icons — pure command shell)
         hintRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+            setPadding(dp(12f), dp(4f), dp(12f), dp(4f))
         }
-        quickPhoneBox = buildCompactQuickIcon(ScarletIconView.Kind.PHONE, "Quick phone dialer", onQuickPhone)
-        quickCamBox = buildCompactQuickIcon(ScarletIconView.Kind.CAMERA, "Quick launch camera", onQuickCamera)
         hintLine = TextView(context).apply {
-            text = "hist: ↑↓   tab: complete   cmds: help"
+            text = "hist: ↑↓   tab: complete   cmds: commands"
             typeface = ScarletPalette.MONO
             textSize = 10.5f
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(ScarletPalette.TEXT_DIM)
-            setPadding(dp(8f), dp(2f), dp(8f), dp(2f))
+            setPadding(dp(4f), dp(2f), dp(4f), dp(2f))
             setOnClickListener { showKeyboard() }
         }
-        hintRow.addView(quickPhoneBox, LayoutParams(dp(36f), dp(36f)))
         hintRow.addView(hintLine, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        hintRow.addView(quickCamBox, LayoutParams(dp(36f), dp(36f)))
         addView(hintRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         // Integrated custom Scarlet Hacker Keyboard (SHELL / CODE mode) with top-right hide button
@@ -471,8 +462,6 @@ class TerminalView(
         hintLine.setTextColor(ScarletPalette.TEXT_DIM)
         previewLine.setTextColor(ScarletPalette.TEXT_DIM)
         telemetryRight.setTextColor(ScarletPalette.TEXT_MUTED)
-        quickPhoneBox.background = ScarletPalette.chamferStateDrawable(context, cutDp = 5f)
-        quickCamBox.background = ScarletPalette.chamferStateDrawable(context, cutDp = 5f)
 
         // Concept C `hud` skin adds crisp brutalist crimson framing around console & header!
         if (ScarletPalette.isHudTheme) {
@@ -520,7 +509,8 @@ class TerminalView(
                 if (matches.isNotEmpty()) "match -> ${matches.take(4).joinToString(" | ")}" else null
             }
             else -> {
-                val matches = tabBuiltins.filter { it.startsWith(lower) && it != lower }
+                val allBuiltins = tabBuiltins + onExtraCompletions()
+                val matches = allBuiltins.distinct().filter { it.startsWith(lower) && it != lower }
                 if (matches.isNotEmpty()) "hint -> ${matches.take(4).joinToString(" | ")}" else null
             }
         }
@@ -558,7 +548,7 @@ class TerminalView(
         }
 
         val p = raw.trim().lowercase(java.util.Locale.ROOT)
-        val matches = tabBuiltins.filter { it.startsWith(p) && it != p }
+        val matches = (tabBuiltins + onExtraCompletions()).distinct().filter { it.startsWith(p) && it != p }
         when {
             matches.size == 1 -> {
                 currentInput.clear()
@@ -810,28 +800,6 @@ class TerminalView(
         }
 
         promptView.text = sb
-    }
-
-    private fun buildCompactQuickIcon(
-        kind: ScarletIconView.Kind,
-        a11yLabel: String,
-        action: () -> Unit
-    ): FrameLayout = FrameLayout(context).apply {
-        background = ScarletPalette.chamferStateDrawable(context, cutDp = 5f)
-        isClickable = true
-        isFocusable = true
-        contentDescription = a11yLabel
-        addView(
-            ScarletIconView(context, kind, ScarletPalette.SCARLET_BRIGHT),
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
-        setOnClickListener {
-            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-            action()
-        }
     }
 
     private fun dp(v: Float): Int = ScarletPalette.dp(context, v)

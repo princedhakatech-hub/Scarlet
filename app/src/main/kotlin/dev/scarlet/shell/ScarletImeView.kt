@@ -2,14 +2,20 @@ package dev.scarlet.shell
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.drawable.ColorDrawable
 import android.os.Handler
 import android.os.Looper
 import android.util.SparseIntArray
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.animation.OvershootInterpolator
+import android.widget.PopupWindow
+import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -75,6 +81,7 @@ class ScarletImeView(
             capsLock = false
             ctrlArmed = false
             stopRepeat()
+            dismissPopupImmediate()
             rebuildKeys()
             invalidate()
         }
@@ -116,6 +123,29 @@ class ScarletImeView(
         }
 
     var hapticsEnabled: Boolean = true
+    var popupEnabled: Boolean = true
+    var soundEngine: ScarletSoundEngine? = null
+
+    // Apple-style non-touchable floating key magnification PopupWindow (zero layout resize!)
+    private var keyPopup: PopupWindow? = null
+    private var keyPopupText: TextView? = null
+    private val popupW = ScarletPalette.dp(context, 48f)
+    private val popupH = ScarletPalette.dp(context, 56f)
+    private val popupGap = ScarletPalette.dp(context, 6f)
+    private val popupEdgePad = ScarletPalette.dp(context, 4f)
+    private val popupOvershoot = OvershootInterpolator(2.2f)
+    private val popupLoc = IntArray(2)
+    private val popupHideRunnable = Runnable {
+        val tv = keyPopupText ?: run { dismissPopupImmediate(); return@Runnable }
+        tv.animate().cancel()
+        tv.animate()
+            .scaleX(0.88f)
+            .scaleY(0.88f)
+            .alpha(0f)
+            .setDuration(65L)
+            .withEndAction { dismissPopupImmediate() }
+            .start()
+    }
 
     /** Allows hardware Volume-Down key to arm CTRL modifier Termux-style. */
     fun armCtrlOneShot() {
@@ -191,6 +221,7 @@ class ScarletImeView(
 
     fun resetTransientModifiers() {
         stopRepeat()
+        dismissPopupImmediate()
         pointerKeys.clear()
         spaceScrubPointerId = -1
         spaceScrubMoved = false
@@ -202,8 +233,105 @@ class ScarletImeView(
         invalidate()
     }
 
+    fun dismissPopupImmediate() {
+        handler.removeCallbacks(popupHideRunnable)
+        keyPopupText?.animate()?.cancel()
+        runCatching {
+            if (keyPopup?.isShowing == true) keyPopup?.dismiss()
+        }
+    }
+
+    private fun shouldShowPopup(k: KeyCap): Boolean {
+        if (!popupEnabled) return false
+        if (k.output == " " || k.output == "SHIFT" || k.output == "CAPS" ||
+            k.output == "BKSP" || k.output == "ENTER" || k.output == "SYM" ||
+            k.output.startsWith("SPECIAL:")
+        ) return false
+        return k.label.length <= 2
+    }
+
+    private fun ensurePopupCreated(): Pair<PopupWindow, TextView> {
+        val existingPw = keyPopup
+        val existingTv = keyPopupText
+        if (existingPw != null && existingTv != null) return existingPw to existingTv
+        val tv = TextView(context).apply {
+            typeface = ScarletPalette.MONO_BOLD
+            textSize = 26f
+            gravity = Gravity.CENTER
+            setTextColor(ScarletPalette.TEXT_MAIN)
+            background = ScarletPalette.boxDrawable(
+                fill = ScarletPalette.KEY_ACCENT_BG,
+                stroke = ScarletPalette.SCARLET_BRIGHT,
+                strokePx = ScarletPalette.dpMin1(context, 1.5f),
+                radiusPx = ScarletPalette.dpF(context, 6f)
+            )
+        }
+        val pw = PopupWindow(tv, popupW, popupH, false).apply {
+            isClippingEnabled = false
+            isTouchable = false
+            isFocusable = false
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
+        keyPopup = pw
+        keyPopupText = tv
+        return pw to tv
+    }
+
+    private fun showKeyPopup(k: KeyCap) {
+        if (!shouldShowPopup(k) || !isAttachedToWindow || windowToken == null) return
+        handler.removeCallbacks(popupHideRunnable)
+        val (pw, tv) = ensurePopupCreated()
+        tv.animate().cancel()
+        tv.text = k.label
+        tv.setTextColor(ScarletPalette.TEXT_MAIN)
+        tv.background = ScarletPalette.boxDrawable(
+            fill = ScarletPalette.KEY_ACCENT_BG,
+            stroke = ScarletPalette.SCARLET_BRIGHT,
+            strokePx = ScarletPalette.dpMin1(context, 1.5f),
+            radiusPx = ScarletPalette.dpF(context, 6f)
+        )
+        tv.alpha = 1f
+        tv.scaleX = 0.85f
+        tv.scaleY = 0.85f
+
+        getLocationInWindow(popupLoc)
+        val localX = (k.rect.centerX() - popupW / 2f).roundToInt()
+            .coerceIn(popupEdgePad, (width - popupW - popupEdgePad).coerceAtLeast(popupEdgePad))
+        val localY = (k.rect.top - popupH - popupGap).roundToInt()
+        val winX = popupLoc[0] + localX
+        val winY = popupLoc[1] + localY
+
+        runCatching {
+            if (pw.isShowing) {
+                pw.update(winX, winY, popupW, popupH)
+            } else {
+                pw.showAtLocation(this, Gravity.TOP or Gravity.START, winX, winY)
+            }
+        }
+        tv.animate()
+            .scaleX(1.0f)
+            .scaleY(1.0f)
+            .setDuration(55L)
+            .setInterpolator(popupOvershoot)
+            .start()
+    }
+
+    private fun schedulePopupHide() {
+        if (keyPopup?.isShowing != true) return
+        handler.removeCallbacks(popupHideRunnable)
+        handler.postDelayed(popupHideRunnable, 65L)
+    }
+
+    private fun soundKindForOutput(out: String): Int = when (out) {
+        " " -> ScarletSoundEngine.KEY_SPACE
+        "ENTER" -> ScarletSoundEngine.KEY_ENTER
+        "BKSP" -> ScarletSoundEngine.KEY_BACKSPACE
+        else -> ScarletSoundEngine.KEY_NORMAL
+    }
+
     override fun onDetachedFromWindow() {
         stopRepeat()
+        dismissPopupImmediate()
         super.onDetachedFromWindow()
     }
 
@@ -496,7 +624,10 @@ class ScarletImeView(
                 if (idx >= 0) {
                     pointerKeys.put(pid, idx)
                     if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    val out = keys[idx].output
+                    val k = keys[idx]
+                    val out = k.output
+                    soundEngine?.playKey(soundKindForOutput(out))
+                    if (shouldShowPopup(k)) showKeyPopup(k)
                     if (out == " " && mode != Mode.LOCK) {
                         spaceScrubPointerId = pid
                         spaceScrubLastX = x
@@ -569,12 +700,14 @@ class ScarletImeView(
                         dispatchKey(key)
                     }
                 }
+                if (pointerKeys.size() == 0) schedulePopupHide()
                 invalidate()
                 return true
             }
 
             MotionEvent.ACTION_CANCEL -> {
                 stopRepeat()
+                dismissPopupImmediate()
                 pointerKeys.clear()
                 spaceScrubPointerId = -1
                 spaceScrubMoved = false

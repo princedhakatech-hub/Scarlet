@@ -18,14 +18,12 @@ import android.widget.TextView
 /**
  * Concept A — Strict Anti-Doomscroll Lock Screen.
  * Painful long random string challenge (verified by Blood's native scarlet_check_lock /
- * scarlet_lock_progress), zero paste/autocorrect/swipe, bottom-left PHONE & bottom-right CAM
- * emergency shortcuts ONLY, fused Scarlet Hacker Keyboard (`Mode.LOCK`).
+ * scarlet_lock_progress), zero paste/autocorrect/swipe, zero icons (pure command shell),
+ * fused Scarlet Hacker Keyboard (`Mode.LOCK`).
  */
 class LockScreenView(
     context: Context,
-    private val onUnlock: () -> Unit,
-    private val onQuickPhone: () -> Unit,
-    private val onQuickCamera: () -> Unit
+    private val onUnlock: () -> Unit
 ) : LinearLayout(context) {
 
     private var targetString: String = ""
@@ -171,19 +169,6 @@ class LockScreenView(
         ))
         addView(centerScroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // Emergency fast-access row (STRICTLY ONLY left PHONE & right CAM on lock screen!)
-        val iconRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16f), dp(4f), dp(16f), dp(10f))
-        }
-        val phoneBtn = buildEmergencyIcon(ScarletIconView.Kind.PHONE, "PHONE", "Emergency phone dialer", onQuickPhone)
-        val camBtn = buildEmergencyIcon(ScarletIconView.Kind.CAMERA, "CAM", "Quick launch camera", onQuickCamera)
-        iconRow.addView(phoneBtn)
-        iconRow.addView(View(context), LayoutParams(0, 1, 1f))
-        iconRow.addView(camBtn)
-        addView(iconRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-
         // Built-in Scarlet Hacker Keyboard in LOCK mode (5-row zero-duplicate layout with real SPACE)
         imeView = ScarletImeView(context, object : ScarletImeView.KeyListener {
             override fun onText(text: String) {
@@ -229,48 +214,6 @@ class LockScreenView(
         addView(imeView, LayoutParams(LayoutParams.MATCH_PARENT, ScarletPalette.recommendedKeyboardHeightPx(context)))
     }
 
-    private fun buildEmergencyIcon(
-        kind: ScarletIconView.Kind,
-        label: String,
-        a11yLabel: String,
-        action: () -> Unit
-    ): LinearLayout {
-        return LinearLayout(context).apply {
-            orientation = VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            // Minimum 56dp touch target wrapper for reliable one-thumb emergency taps
-            minimumWidth = dp(56f)
-            minimumHeight = dp(56f)
-            isClickable = true
-            isFocusable = true
-            contentDescription = a11yLabel
-            setPadding(dp(4f), dp(4f), dp(4f), dp(2f))
-
-            val box = FrameLayout(context).apply {
-                background = ScarletPalette.chamferStateDrawable(context)
-                isDuplicateParentStateEnabled = true
-            }
-            box.addView(
-                ScarletIconView(context, kind, ScarletPalette.SCARLET_BRIGHT),
-                FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-            )
-            addView(box, LayoutParams(dp(48f), dp(48f)))
-            addView(TextView(context).apply {
-                text = label
-                typeface = ScarletPalette.MONO_BOLD
-                textSize = 10f
-                setTextColor(ScarletPalette.TEXT_MUTED)
-                gravity = Gravity.CENTER
-                setPadding(0, dp(4f), 0, 0)
-            })
-
-            setOnClickListener {
-                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                action()
-            }
-        }
-    }
-
     fun setChallenge(
         challenge: String,
         title: String = "SCARLET :: LOCKED",
@@ -306,6 +249,15 @@ class LockScreenView(
 
     fun setHapticsEnabled(enabled: Boolean) {
         imeView.hapticsEnabled = enabled
+    }
+
+    fun setSoundAndPopup(engine: ScarletSoundEngine?, popupEnabled: Boolean) {
+        imeView.soundEngine = engine
+        imeView.popupEnabled = popupEnabled
+    }
+
+    fun dismissPopup() {
+        imeView.dismissPopupImmediate()
     }
 
     fun toggleCursorBlink() {
