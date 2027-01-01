@@ -63,6 +63,7 @@ class TerminalView(
     private val telemetryLeft: TextView
     private val telemetryRight: TextView
     private val scrollView: ScrollView
+    private val consoleContainer: LinearLayout
     private val scrollbackView: TextView
     private val promptView: TextView
     private val previewLine: TextView
@@ -153,35 +154,50 @@ class TerminalView(
         }
         addView(hudBanner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // Scrollable console history ONLY (selectable for copying hashes/IPs/output!)
+        // Natural full-screen CMD/PowerShell ScrollView (scrollback + flowing prompt together!)
+        // Zero setTextIsSelectable(true) and FOCUS_BLOCK_DESCENDANTS eliminates Android's snap-to-top bug!
         scrollView = ScrollView(context).apply {
             isVerticalScrollBarEnabled = true
             isScrollbarFadingEnabled = true
+            isFillViewport = true
+            descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
             setBackgroundColor(ScarletPalette.BLACK)
+        }
+        consoleContainer = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(dp(16f), dp(12f), dp(16f), dp(16f))
+            setBackgroundColor(ScarletPalette.BLACK)
+            setOnClickListener { showKeyboard() }
         }
         scrollbackView = TextView(context).apply {
             typeface = ScarletPalette.MONO
             textSize = 13.5f
             setLineSpacing(dp(4f).toFloat(), 1f)
-            setPadding(dp(16f), dp(12f), dp(16f), dp(8f))
             setTextColor(ScarletPalette.TEXT_MAIN)
-            setTextIsSelectable(true)
+            setTextIsSelectable(false)
+            isFocusable = false
+            isFocusableInTouchMode = false
+            isLongClickable = false
             breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+            visibility = View.GONE
         }
-        scrollView.addView(scrollbackView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-
-        // Pinned active prompt line directly above preview/hint row
+        // Flowing active prompt line directly under output (starts at top on clear, flows down naturally!)
         promptView = TextView(context).apply {
             typeface = ScarletPalette.MONO
             textSize = 14f
             setLineSpacing(dp(3f).toFloat(), 1f)
-            setPadding(dp(16f), dp(6f), dp(16f), dp(6f))
+            setPadding(0, dp(2f), 0, dp(6f))
             setBackgroundColor(ScarletPalette.BLACK)
             setTextColor(ScarletPalette.TEXT_MAIN)
             setTextIsSelectable(false)
+            isFocusable = false
+            isFocusableInTouchMode = false
+            setOnClickListener { showKeyboard() }
         }
-        addView(promptView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        consoleContainer.addView(scrollbackView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        consoleContainer.addView(promptView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        scrollView.addView(consoleContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
         // Live inline calc / fuzzy app / command preview strip (GONE when input empty or disabled)
         previewLine = TextView(context).apply {
@@ -213,19 +229,21 @@ class TerminalView(
             ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(ScarletPalette.TEXT_DIM)
             setPadding(dp(8f), dp(2f), dp(8f), dp(2f))
+            setOnClickListener { showKeyboard() }
         }
         hintRow.addView(quickPhoneBox, LayoutParams(dp(36f), dp(36f)))
         hintRow.addView(hintLine, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         hintRow.addView(quickCamBox, LayoutParams(dp(36f), dp(36f)))
         addView(hintRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // Integrated custom Scarlet Hacker Keyboard (SHELL / CODE mode)
+        // Integrated custom Scarlet Hacker Keyboard (SHELL / CODE mode) with top-right hide button
         imeView = ScarletImeView(context, object : ScarletImeView.KeyListener {
             override fun onText(text: String) {
                 currentInput.insert(cursorIndex, text)
                 cursorIndex += text.length
                 renderPrompt()
                 updatePreview()
+                scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
             }
 
             override fun onBackspace() {
@@ -244,10 +262,12 @@ class TerminalView(
                 updatePreview()
                 onSubmitCommand(cmd)
                 renderPrompt()
+                scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
             }
 
             override fun onSpecial(code: String) {
                 when (code) {
+                    "HIDE" -> hideKeyboard()
                     "LEFT" -> if (cursorIndex > 0) { cursorIndex--; renderPrompt() }
                     "RIGHT" -> if (cursorIndex < currentInput.length) { cursorIndex++; renderPrompt() }
                     "UP" -> onHistoryUp()?.let {
@@ -276,6 +296,7 @@ class TerminalView(
             }
         }).apply {
             mode = ScarletImeView.Mode.SHELL
+            showHideKey = true
         }
         addView(imeView, LayoutParams(LayoutParams.MATCH_PARENT, ScarletPalette.recommendedKeyboardHeightPx(context)))
     }
@@ -374,6 +395,7 @@ class TerminalView(
         val mult = ScarletPalette.fontMultiplier(fontScale)
         setBackgroundColor(ScarletPalette.BLACK)
         scrollView.setBackgroundColor(ScarletPalette.BLACK)
+        consoleContainer.setBackgroundColor(ScarletPalette.BLACK)
         promptView.setBackgroundColor(ScarletPalette.BLACK)
         topDivider.setBackgroundColor(ScarletPalette.BORDER_DIM)
         hintDivider.setBackgroundColor(ScarletPalette.BORDER_DIM)
@@ -496,7 +518,21 @@ class TerminalView(
     fun updateTelemetry(timeText: String, batteryPct: Int, net: String, ramFree: String) {
         currentTime = timeText
         telemetryRight.text = "$batteryPct%  $net  $timeText  RAM $ramFree"
-        renderPrompt()
+    }
+
+    fun hideKeyboard() {
+        if (imeView.visibility != View.GONE) {
+            imeView.visibility = View.GONE
+            refreshHintLine()
+        }
+    }
+
+    fun showKeyboard() {
+        if (imeView.visibility != View.VISIBLE) {
+            imeView.visibility = View.VISIBLE
+            refreshHintLine()
+            scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
+        }
     }
 
     fun setKeyboardMode(codeMode: Boolean) {
@@ -517,6 +553,10 @@ class TerminalView(
     }
 
     private fun refreshHintLine() {
+        if (imeView.visibility != View.VISIBLE) {
+            hintLine.text = "tap to type  •  [SHOW KB]"
+            return
+        }
         hintLine.text = customHint ?: if (isCodeMode) {
             "hist: ↑↓   kb: code   swipe left-edge: drawer"
         } else {
@@ -576,14 +616,16 @@ class TerminalView(
     }
 
     private fun renderScrollback(forceScrollBottom: Boolean) {
-        val promptLabel = if (ScarletPalette.isHudTheme) "PS scarlet:\\> " else "scarlet > "
+        if (lines.isEmpty()) {
+            scrollbackView.text = ""
+            scrollbackView.visibility = View.GONE
+            return
+        }
+        scrollbackView.visibility = View.VISIBLE
+        val promptLabel = if (ScarletPalette.isHudTheme) "PS scarlet:\\> " else "scarlet> "
         val sb = SpannableStringBuilder()
         for (entry in lines) {
             if (entry.isCmd) {
-                val tsStart = sb.length
-                sb.append("${entry.time}  ")
-                sb.setSpan(ForegroundColorSpan(ScarletPalette.TEXT_DIM), tsStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-
                 val pStart = sb.length
                 sb.append(promptLabel)
                 sb.setSpan(ForegroundColorSpan(ScarletPalette.SCARLET_BRIGHT), pStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -593,7 +635,7 @@ class TerminalView(
                 sb.setSpan(ForegroundColorSpan(ScarletPalette.TEXT_MAIN), cStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             } else {
                 val oStart = sb.length
-                sb.append("       -> ${entry.text}\n")
+                sb.append("${entry.text}\n")
                 val color = when {
                     entry.text.startsWith("[err]") -> ScarletPalette.TEXT_ERR
                     entry.text.startsWith("[warn]") -> ScarletPalette.TEXT_WARN
@@ -610,11 +652,8 @@ class TerminalView(
     }
 
     private fun renderPrompt() {
-        val promptLabel = if (ScarletPalette.isHudTheme) "PS scarlet:\\> " else "scarlet > "
+        val promptLabel = if (ScarletPalette.isHudTheme) "PS scarlet:\\> " else "scarlet> "
         val sb = SpannableStringBuilder()
-        val tsStart = sb.length
-        sb.append("$currentTime  ")
-        sb.setSpan(ForegroundColorSpan(ScarletPalette.TEXT_DIM), tsStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 
         val pStart = sb.length
         sb.append(promptLabel)

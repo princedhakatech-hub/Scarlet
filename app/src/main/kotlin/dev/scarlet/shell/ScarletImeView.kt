@@ -106,6 +106,15 @@ class ScarletImeView(
             invalidate()
         }
 
+    /** Shows top-right collapse button (`⌄`, SPECIAL:HIDE) on SHELL/CODE modes. */
+    var showHideKey: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            rebuildKeys()
+            invalidate()
+        }
+
     var hapticsEnabled: Boolean = true
 
     /** Allows hardware Volume-Down key to arm CTRL modifier Termux-style. */
@@ -275,30 +284,36 @@ class ScarletImeView(
         }
 
         val utilRow = when (mode) {
-            Mode.SHELL -> listOf(
-                KeySpec(if (showModeCycleKey) "KB" else "ESC", if (showModeCycleKey) "SPECIAL:KB_CYCLE" else "SPECIAL:ESC", 1.05f),
-                KeySpec("TAB", "SPECIAL:TAB", 1.05f),
-                KeySpec(if (ctrlArmed) "CTL*" else "CTRL", "SPECIAL:CTRL", 1.15f),
-                KeySpec("|", "|", 0.85f),
-                KeySpec("/", "/", 0.85f),
-                KeySpec(">", ">", 0.85f),
-                KeySpec("←", "SPECIAL:LEFT", 0.90f),
-                KeySpec("→", "SPECIAL:RIGHT", 0.90f),
-                KeySpec("↑", "SPECIAL:UP", 0.90f),
-                KeySpec("↓", "SPECIAL:DOWN", 0.90f)
-            )
-            Mode.CODE -> listOf(
-                KeySpec(if (showModeCycleKey) "KB" else "ESC", if (showModeCycleKey) "SPECIAL:KB_CYCLE" else "SPECIAL:ESC", 1.05f),
-                KeySpec("TAB", "SPECIAL:TAB", 1.05f),
-                KeySpec(if (ctrlArmed) "CTL*" else "CTRL", "SPECIAL:CTRL", 1.15f),
-                KeySpec("{", "{", 0.82f),
-                KeySpec("}", "}", 0.82f),
-                KeySpec("[", "[", 0.82f),
-                KeySpec("]", "]", 0.82f),
-                KeySpec("←", "SPECIAL:LEFT", 0.86f),
-                KeySpec("→", "SPECIAL:RIGHT", 0.86f),
-                KeySpec("=", "=", 0.82f)
-            )
+            Mode.SHELL -> {
+                val base = listOf(
+                    KeySpec(if (showModeCycleKey) "KB" else "ESC", if (showModeCycleKey) "SPECIAL:KB_CYCLE" else "SPECIAL:ESC", 0.98f),
+                    KeySpec("TAB", "SPECIAL:TAB", 0.98f),
+                    KeySpec(if (ctrlArmed) "CTL*" else "CTRL", "SPECIAL:CTRL", 1.08f),
+                    KeySpec("|", "|", 0.76f),
+                    KeySpec("/", "/", 0.76f),
+                    KeySpec(">", ">", 0.76f),
+                    KeySpec("←", "SPECIAL:LEFT", 0.80f),
+                    KeySpec("→", "SPECIAL:RIGHT", 0.80f),
+                    KeySpec("↑", "SPECIAL:UP", 0.80f),
+                    KeySpec("↓", "SPECIAL:DOWN", 0.80f)
+                )
+                if (showHideKey) base + KeySpec("⌄", "SPECIAL:HIDE", 0.82f) else base
+            }
+            Mode.CODE -> {
+                val base = listOf(
+                    KeySpec(if (showModeCycleKey) "KB" else "ESC", if (showModeCycleKey) "SPECIAL:KB_CYCLE" else "SPECIAL:ESC", 0.98f),
+                    KeySpec("TAB", "SPECIAL:TAB", 0.98f),
+                    KeySpec(if (ctrlArmed) "CTL*" else "CTRL", "SPECIAL:CTRL", 1.08f),
+                    KeySpec("{", "{", 0.76f),
+                    KeySpec("}", "}", 0.76f),
+                    KeySpec("[", "[", 0.76f),
+                    KeySpec("]", "]", 0.76f),
+                    KeySpec("←", "SPECIAL:LEFT", 0.80f),
+                    KeySpec("→", "SPECIAL:RIGHT", 0.80f),
+                    KeySpec("=", "=", 0.76f)
+                )
+                if (showHideKey) base + KeySpec("⌄", "SPECIAL:HIDE", 0.82f) else base
+            }
             Mode.LOCK -> emptyList()
         }
 

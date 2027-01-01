@@ -74,6 +74,7 @@ class ScarletImeService : InputMethodService() {
                     "DOWN" -> sendKey(ic, KeyEvent.KEYCODE_DPAD_DOWN)
                     "LEFT" -> sendKey(ic, KeyEvent.KEYCODE_DPAD_LEFT)
                     "RIGHT" -> sendKey(ic, KeyEvent.KEYCODE_DPAD_RIGHT)
+                    "HIDE" -> requestHideSelf(0)
                     "KB_CYCLE" -> {
                         manualMode = if (manualMode == ScarletImeView.Mode.SHELL) {
                             ScarletImeView.Mode.CODE
@@ -110,6 +111,7 @@ class ScarletImeService : InputMethodService() {
         }).apply {
             mode = manualMode
             showModeCycleKey = true
+            showHideKey = true
         }
 
         val kbHeight = ScarletPalette.recommendedKeyboardHeightPx(this)
