@@ -322,7 +322,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.12"
+        }.getOrNull() ?: "0.0.13"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -1177,7 +1177,9 @@ class MainActivity : Activity() {
             }
             ScarletNative.ACTION_SOS -> handleSosCommand(res.message)
             ScarletNative.ACTION_PAY -> handlePayCommand(res.message)
-            ScarletNative.ACTION_SCAN -> terminalView.appendOutput(actions.launchPaymentScanner(prefs.defaultPayPkg))
+            ScarletNative.ACTION_SCAN -> terminalView.appendOutput(
+                actions.launchPaymentScanner(res.message.takeIf { it.isNotBlank() }, prefs.defaultPayPkg)
+            )
             ScarletNative.ACTION_REPLY -> handleReplyCommand(res.message)
             ScarletNative.ACTION_NORMAL -> promptGate(PendingGate.NormalHome, "UNLOCK: normal home")
             ScarletNative.ACTION_GATE -> handleGateCommand(res.message)
@@ -1373,6 +1375,14 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun printNotifSetupGuide() {
+        terminalView.appendOutput(
+            "[warn] notification access is OFF\n" +
+                "  1. run `notif setup` -> enable 'Scarlet Notifications'\n" +
+                "  2. then run `msgs` (WhatsApp/SMS/Telegram) & `reply <id> <msg>`"
+        )
+    }
+
     private fun handleNotifCommand(arg: String) {
         val trimmed = arg.trim()
         val lower = trimmed.lowercase(Locale.ROOT)
@@ -1384,7 +1394,7 @@ class MainActivity : Activity() {
             return
         }
         if (!ScarletNotifService.isEnabled(this)) {
-            terminalView.appendOutput("[warn] notification access not enabled — run `notif setup`")
+            printNotifSetupGuide()
             return
         }
         if (lower == "clear") {
@@ -1407,7 +1417,10 @@ class MainActivity : Activity() {
             packagesFilter = if (isMsgsOnly) ScarletNotifService.MESSAGING_PKGS else null
         )
         if (list.isEmpty()) {
-            terminalView.appendOutput(if (isMsgsOnly) "no unread messages" else "no unread notifications")
+            terminalView.appendOutput(
+                if (isMsgsOnly) "no unread messages (WhatsApp/SMS/Telegram/Signal/Gmail — live notifications only)"
+                else "no unread notifications"
+            )
         } else {
             val sb = StringBuilder()
             for (n in list) {
@@ -1427,6 +1440,9 @@ class MainActivity : Activity() {
             trimmed.isEmpty() || lower == "open" -> {
                 terminalView.appendOutput(actions.launchUpiApp(null, prefs.defaultPayPkg))
             }
+            lower == "list" || lower == "status" -> {
+                terminalView.appendOutput(actions.formatUpiStatus(prefs.defaultPayPkg))
+            }
             lower in setOf("gpay", "phonepe", "bharatpe", "paytm", "bhim") -> {
                 terminalView.appendOutput(actions.launchUpiApp(lower, prefs.defaultPayPkg))
             }
@@ -1437,7 +1453,9 @@ class MainActivity : Activity() {
                     prefs.defaultPayPkg = resolved.first
                     terminalView.appendOutput("[ok] default UPI app = ${resolved.second}")
                 } else {
-                    terminalView.appendOutput("[err] UPI app not installed: $target")
+                    val installed = actions.installedUpiApps().joinToString(", ") { it.first }
+                    val hint = if (installed.isNotEmpty()) " (installed: $installed)" else ""
+                    terminalView.appendOutput("[err] UPI app not installed: $target$hint")
                 }
             }
             trimmed.contains('@') -> {
@@ -1449,7 +1467,7 @@ class MainActivity : Activity() {
                 terminalView.appendOutput(msg)
             }
             else -> {
-                terminalView.appendOutput("[err] usage: pay | gpay | phonepe | paytm | bharatpe | bhim | pay set <app> | pay <upi@id> [amt] [note]")
+                terminalView.appendOutput("[err] usage: pay [list|set <app>|<upi@id> [amt] [note]] | gpay | phonepe | paytm | bharatpe | bhim | scan [app]")
             }
         }
     }
@@ -1463,7 +1481,7 @@ class MainActivity : Activity() {
             return
         }
         if (!ScarletNotifService.isEnabled(this)) {
-            terminalView.appendOutput("[warn] notification access not enabled — run `notif setup`")
+            printNotifSetupGuide()
             return
         }
         terminalView.appendOutput(ScarletNotifService.replyToIndex(this, id, body))

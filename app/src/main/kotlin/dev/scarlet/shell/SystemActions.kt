@@ -3,6 +3,7 @@ package dev.scarlet.shell
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -13,6 +14,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
@@ -204,20 +206,47 @@ class SystemActions(private val context: Context) {
         return null
     }
 
+    fun installedUpiApps(): List<Pair<String, String>> =
+        UPI_APPS.filter { (_, pkg) -> isPackageInstalled(pkg) }
+
+    fun formatUpiStatus(preferredPkg: String): String {
+        val installed = installedUpiApps()
+        if (installed.isEmpty()) {
+            return "no UPI app installed (gpay, phonepe, paytm, bharatpe, bhim)"
+        }
+        val names = installed.joinToString(", ") { it.first }
+        val defaultName = when {
+            preferredPkg.isNotBlank() && isPackageInstalled(preferredPkg) ->
+                UPI_APPS.firstOrNull { it.second == preferredPkg }?.first ?: appLabelForPackage(preferredPkg).lowercase(Locale.ROOT)
+            else -> "${installed.first().first} (auto)"
+        }
+        return "UPI apps: $names\n  default: $defaultName  •  set: `pay set <app>`\n  scan: `scan` or `scan <app>`"
+    }
+
     fun launchUpiApp(aliasOrPkg: String? = null, preferredPkg: String = ""): String {
         val resolved = resolveUpiPackage(aliasOrPkg, preferredPkg)
-            ?: return if (!aliasOrPkg.isNullOrBlank()) {
-                "[err] UPI app not installed: $aliasOrPkg"
+        if (resolved == null) {
+            val installed = installedUpiApps().joinToString(", ") { it.first }
+            val altHint = if (installed.isNotEmpty()) " (installed: $installed)" else ""
+            return if (!aliasOrPkg.isNullOrBlank()) {
+                "[err] UPI app not installed: $aliasOrPkg$altHint"
             } else {
                 "[err] no UPI app installed (gpay/phonepe/paytm/bharatpe/bhim)"
             }
+        }
         val (pkg, label) = resolved
         val launch = pm.getLaunchIntentForPackage(pkg)
             ?: return "[err] cannot launch $label"
         return try {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(launch)
-            "launching $label..."
+            val tip = if (aliasOrPkg.isNullOrBlank() && preferredPkg.isBlank()) {
+                val installed = installedUpiApps()
+                if (installed.size > 1) {
+                    "\n  installed: ${installed.joinToString(", ") { it.first }} — run `pay set <app>`"
+                } else ""
+            } else ""
+            "launching $label...$tip"
         } catch (t: Throwable) {
             "[err] failed to launch $label: ${t.message ?: t.javaClass.simpleName}"
         }
@@ -262,25 +291,88 @@ class SystemActions(private val context: Context) {
         }
     }
 
-    /** Opens default UPI app for QR scanning, falling back safely to Camera if none installed. */
-    fun launchPaymentScanner(preferredPkg: String): String {
-        val resolved = resolveUpiPackage(null, preferredPkg)
-        if (resolved != null) {
-            val (pkg, label) = resolved
-            val launch = pm.getLaunchIntentForPackage(pkg)
-            if (launch != null) {
-                return try {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(launch)
-                    "opening $label for QR scan..."
-                } catch (_: Throwable) {
-                    if (launchCamera()) "[warn] UPI launch failed — opened camera"
-                    else "[err] scanner unavailable"
-                }
+    /**
+     * Launches a UPI app's official built-in QR scanner shortcut via LauncherApps.getShortcuts()
+     * (works directly because Scarlet is the default Home launcher!).
+     * Never silently substitutes a different app when the user specifies `<app>`.
+     */
+    fun launchPaymentScanner(targetAliasOrPkg: String? = null, preferredPkg: String = ""): String {
+        val cleanTarget = targetAliasOrPkg?.trim()?.takeIf { it.isNotEmpty() }
+        val resolved = resolveUpiPackage(cleanTarget, preferredPkg)
+        if (resolved == null) {
+            val installed = installedUpiApps().joinToString(", ") { it.first }
+            return if (cleanTarget != null) {
+                val altHint = if (installed.isNotEmpty()) " (installed: $installed)" else ""
+                "[err] UPI app not installed: $cleanTarget$altHint"
+            } else if (launchCamera()) {
+                "[warn] no UPI app found — opened camera"
+            } else {
+                "[err] no scanner or camera available"
             }
         }
-        return if (launchCamera()) "[warn] no UPI app found — opened camera"
-        else "[err] no scanner or camera available"
+        val (pkg, label) = resolved
+        val unconfiguredHint = if (cleanTarget == null && preferredPkg.isBlank()) {
+            val installed = installedUpiApps()
+            if (installed.size > 1) {
+                "\n  installed: ${installed.joinToString(", ") { it.first }} — run `pay set <app>`"
+            } else ""
+        } else ""
+
+        // 1. Official LauncherApps shortcut probe (manifest + dynamic QR scanner shortcuts)
+        val shortcutLaunched = try {
+            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+            if (launcherApps != null) {
+                val query = LauncherApps.ShortcutQuery().apply {
+                    setPackage(pkg)
+                    setQueryFlags(
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                            LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC
+                    )
+                }
+                val shortcuts = launcherApps.getShortcuts(query, Process.myUserHandle()).orEmpty()
+                val excluded = listOf("my qr", "my_qr", "myqr", "receive", "show qr", "collect")
+                val scannerShortcut = shortcuts
+                    .filter { sc ->
+                        val hay = listOfNotNull(
+                            sc.id,
+                            sc.shortLabel?.toString(),
+                            sc.longLabel?.toString()
+                        ).joinToString(" ").lowercase(Locale.ROOT)
+                        val isQrOrScan = hay.contains("scan") || hay.contains("qr")
+                        isQrOrScan && excluded.none { hay.contains(it) }
+                    }
+                    .minByOrNull { sc ->
+                        val hay = listOfNotNull(
+                            sc.id,
+                            sc.shortLabel?.toString(),
+                            sc.longLabel?.toString()
+                        ).joinToString(" ").lowercase(Locale.ROOT)
+                        if (hay.contains("scan")) 0 else 1
+                    }
+                if (scannerShortcut != null) {
+                    launcherApps.startShortcut(scannerShortcut, null, null)
+                    true
+                } else false
+            } else false
+        } catch (_: Throwable) {
+            false
+        }
+        if (shortcutLaunched) {
+            return "opening $label QR scanner...$unconfiguredHint"
+        }
+
+        // 2. Clean fallback to that exact UPI app's home screen with honest diagnostic
+        val launch = pm.getLaunchIntentForPackage(pkg)
+        if (launch != null) {
+            return try {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(launch)
+                "[warn] opened $label (no direct QR shortcut exposed)$unconfiguredHint"
+            } catch (_: Throwable) {
+                "[err] failed to open $label"
+            }
+        }
+        return "[err] cannot launch $label"
     }
 
     fun resolveAppForCommand(query: String): OpenResult {

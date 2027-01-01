@@ -99,8 +99,8 @@ class TerminalView(
         "g ", "yt ", "map ", "url ", "qr ", "export", "import",
         "script new ", "script list", "script edit ", "script run ", "script rm ",
         "call ", "contact ", "sms ", "wa ", "notif", "notif setup", "notif clear",
-        "msgs", "reply ", "pay", "pay set ", "gpay", "phonepe", "bharatpe", "paytm", "bhim",
-        "scan", "qr scan", "normal", "home", "gate ", "allow ", "gates",
+        "msgs", "reply ", "pay", "pay list", "pay status", "pay set ", "gpay", "phonepe", "bharatpe", "paytm", "bhim",
+        "scan", "scan gpay", "scan phonepe", "scan paytm", "scan bhim", "scan bharatpe", "qr scan", "normal", "home", "gate ", "allow ", "gates",
         "prompt", "prompt ", "prompt reset",
         "relock gate", "relock screen-strict", "relock screen", "relock 5m", "relock 15m", "relock 30m", "relock off",
         "voice", "sh ", "sos", "sos set "

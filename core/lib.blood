@@ -51,7 +51,7 @@ namespace scarlet_core
 //  43 = ACTION_SHIZUKU         (payload: shell command for Shizuku/rish)
 //  44 = ACTION_SOS             (payload: "trigger"|"set <num>"|"status")
 //  45 = ACTION_PAY             (payload: "open"|"gpay"|"phonepe"|"bharatpe"|"paytm"|"bhim"|"set <app>"|"<upi> [amt] [note]")
-//  46 = ACTION_SCAN            (QR payment scanner)
+//  46 = ACTION_SCAN            (payload: "" | <upi app alias>)
 //  47 = ACTION_REPLY           (payload: "<id> <text>" via official RemoteInput)
 //  48 = ACTION_NORMAL          (gated exit to normal launcher / home picker)
 //  49 = ACTION_GATE            (payload: "list"|"gate <app>"|"allow <app>")
@@ -146,7 +146,7 @@ fn pack(action: u64, src: [u8], mut out: [u8]) -> u64 {
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.12", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.13", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
@@ -439,10 +439,16 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         return pack(33u64, cmd, mut out)
     }
     if eq_bytes_ci(tok1, "qr") {
-        if rest2.len() == 0u64 && eq_bytes_ci(tok2, "scan") {
-            return pack(46u64, "", mut out)
+        if eq_bytes_ci(tok2, "scan") {
+            if rest2.len() == 0u64 {
+                return pack(46u64, "", mut out)
+            }
+            return pack(46u64, rest2, mut out)
         }
         return pack(34u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "scan") {
+        return pack(46u64, rest1, mut out)
     }
     if eq_bytes_ci(tok1, "pay") {
         return pack(45u64, rest1, mut out)
@@ -665,7 +671,13 @@ test "open preserves payload casing and locklen validates bounds" {
     assert (scarlet_route("bhim", mut out) >> 32u64) == 45u64
     assert (scarlet_route("pay test@okaxis 10", mut out) >> 32u64) == 45u64
     assert (scarlet_route("scan", mut out) >> 32u64) == 46u64
+    let sc_pp = scarlet_route("scan phonepe", mut out)
+    assert (sc_pp >> 32u64) == 46u64
+    assert eq_bytes_exact(out[0u64..(sc_pp & 0xFFFF_FFFFu64)], "phonepe")
     assert (scarlet_route("qr scan", mut out) >> 32u64) == 46u64
+    let qs_gp = scarlet_route("qr scan gpay", mut out)
+    assert (qs_gp >> 32u64) == 46u64
+    assert eq_bytes_exact(out[0u64..(qs_gp & 0xFFFF_FFFFu64)], "gpay")
     assert (scarlet_route("msgs", mut out) >> 32u64) == 41u64
     assert (scarlet_route("reply 1 ok", mut out) >> 32u64) == 47u64
     assert (scarlet_route("normal", mut out) >> 32u64) == 48u64
