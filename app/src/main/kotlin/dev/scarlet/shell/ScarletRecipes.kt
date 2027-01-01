@@ -149,7 +149,10 @@ class ScarletRecipes(private val context: Context) {
             else -> emptyList()
         }
 
-        fun isValidId(raw: String): Boolean = ID_REGEX.matches(raw.trim().lowercase(Locale.ROOT))
+        fun isValidId(raw: String): Boolean {
+            val clean = raw.trim().lowercase(Locale.ROOT)
+            return ScarletNative.validateRecipeId(clean) ?: ID_REGEX.matches(clean)
+        }
 
         fun substituteTemplate(template: String, args: List<String>, uriEncode: Boolean): String {
             val rest = args.joinToString(" ")

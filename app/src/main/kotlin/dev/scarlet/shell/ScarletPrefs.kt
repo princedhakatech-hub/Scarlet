@@ -62,6 +62,8 @@ class ScarletPrefs(context: Context) {
         private const val KEY_KB_POPUP = "kb_popup"
         private const val KEY_RECIPES_SEEDED_V1 = "recipes_seeded_v1"
         private const val KEY_IMMERSIVE_STATUS_BAR = "immersive_status_bar"
+        private const val KEY_TEMP_UNLOCKS_JSON = "temp_unlocks_json"
+        private const val KEY_EXPIRED_TEMP_NOTICES_JSON = "expired_temp_notices_json"
 
         val PROMPT_PRESETS: List<String> = listOf(">", "$", "₹", "#", "λ", "»", "→", "€", "⚡", "🩸")
 
@@ -415,5 +417,50 @@ class ScarletPrefs(context: Context) {
 
     fun clearHistory() {
         prefs.edit().remove(KEY_HISTORY_JSON).remove(KEY_HISTORY).apply()
+    }
+
+    /** Temp unlock window map (pkg -> expiryEpochMs). Intentionally EXCLUDED from backup JSON! */
+    fun getTempUnlocks(): MutableMap<String, Long> {
+        val raw = safeString(KEY_TEMP_UNLOCKS_JSON, "")
+        if (raw.isEmpty()) return mutableMapOf()
+        return runCatching {
+            val obj = org.json.JSONObject(raw)
+            val out = mutableMapOf<String, Long>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optLong(k, 0L)
+                if (k.isNotBlank() && v > 0L) out[k] = v
+            }
+            out
+        }.getOrElse { mutableMapOf() }
+    }
+
+    fun saveTempUnlocks(map: Map<String, Long>) {
+        val obj = org.json.JSONObject()
+        for ((k, v) in map) {
+            if (k.isNotBlank() && v > 0L) obj.put(k, v)
+        }
+        prefs.edit().putString(KEY_TEMP_UNLOCKS_JSON, obj.toString()).apply()
+    }
+
+    fun addExpiredTempNotice(label: String) {
+        val clean = label.trim().take(48)
+        if (clean.isEmpty()) return
+        val existing = drainExpiredTempNotices().toMutableList()
+        if (clean !in existing) existing.add(clean)
+        val arr = JSONArray()
+        existing.takeLast(8).forEach { arr.put(it) }
+        prefs.edit().putString(KEY_EXPIRED_TEMP_NOTICES_JSON, arr.toString()).apply()
+    }
+
+    fun drainExpiredTempNotices(): List<String> {
+        val raw = safeString(KEY_EXPIRED_TEMP_NOTICES_JSON, "")
+        if (raw.isEmpty()) return emptyList()
+        prefs.edit().remove(KEY_EXPIRED_TEMP_NOTICES_JSON).apply()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i -> arr.optString(i, "").takeIf { it.isNotBlank() } }
+        }.getOrDefault(emptyList())
     }
 }

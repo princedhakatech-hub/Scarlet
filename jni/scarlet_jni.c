@@ -255,3 +255,52 @@ Java_dev_scarlet_shell_ScarletNative_nativeSynthClick(
     (*env)->ReleaseByteArrayElements(env, outBuf, outPtr, (trap != 0) ? JNI_ABORT : 0);
     return (trap != 0) ? 0 : (jint)written;
 }
+
+JNIEXPORT jlong JNICALL
+Java_dev_scarlet_shell_ScarletNative_nativeValidateRecipeId(
+    JNIEnv *env,
+    jclass clazz,
+    jbyteArray idBytes
+) {
+    (void)clazz;
+    if (idBytes == NULL) return 0;
+    jsize len = (*env)->GetArrayLength(env, idBytes);
+    if (len < 3 || len > 64) return 0;
+    jbyte *ptr = (*env)->GetByteArrayElements(env, idBytes, NULL);
+    if (ptr == NULL) return 0;
+    ensure_blood_thread();
+    uint64_t ok = scarlet_validate_recipe_id((const uint8_t *)ptr, (size_t)len);
+    int32_t trap = blood_last_trap_code();
+    (*env)->ReleaseByteArrayElements(env, idBytes, ptr, JNI_ABORT);
+    return (trap != 0) ? 0 : (jlong)ok;
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_scarlet_shell_ScarletNative_nativeFuzzyScore(
+    JNIEnv *env,
+    jclass clazz,
+    jbyteArray queryBytes,
+    jbyteArray candBytes
+) {
+    (void)clazz;
+    if (queryBytes == NULL || candBytes == NULL) return 0;
+    jsize qLen = (*env)->GetArrayLength(env, queryBytes);
+    jsize cLen = (*env)->GetArrayLength(env, candBytes);
+    if (qLen <= 0 || cLen <= 0 || qLen > 128 || cLen > 256) return 0;
+    jbyte *qPtr = (*env)->GetByteArrayElements(env, queryBytes, NULL);
+    if (qPtr == NULL) return 0;
+    jbyte *cPtr = (*env)->GetByteArrayElements(env, candBytes, NULL);
+    if (cPtr == NULL) {
+        (*env)->ReleaseByteArrayElements(env, queryBytes, qPtr, JNI_ABORT);
+        return 0;
+    }
+    ensure_blood_thread();
+    uint64_t score = scarlet_fuzzy_score(
+        (const uint8_t *)qPtr, (size_t)qLen,
+        (const uint8_t *)cPtr, (size_t)cLen
+    );
+    int32_t trap = blood_last_trap_code();
+    (*env)->ReleaseByteArrayElements(env, queryBytes, qPtr, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, candBytes, cPtr, JNI_ABORT);
+    return (trap != 0) ? 0 : (jlong)score;
+}

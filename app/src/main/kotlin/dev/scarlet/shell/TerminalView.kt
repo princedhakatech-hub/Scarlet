@@ -151,6 +151,10 @@ class TerminalView(
         "clip", "clip list", "clip use ", "clip qr ", "clip note ", "clip clear",
         "files", "files ls", "files open ", "files pick", "files dl", "files docs",
         "history", "hist", "history list", "history rm ", "history clear",
+        "allow-temp ", "allow-temp list", "allow-temp cancel ",
+        "net", "ip", "dns ", "ping ",
+        "pass", "pass ", "hash ", "b64 ", "epoch", "tz ",
+        "df", "storage", "storage clean",
         "wifi", "bt", "bluetooth", "data",
         "dnd", "display", "sound", "kb code", "kb shell", "kb sound ", "kb popup ", "kb status", "ime setup",
         "settings", "settings home", "exit-launcher",
@@ -741,6 +745,17 @@ class TerminalView(
         val shouldScroll = isNearBottom()
         for (line in text.split('\n')) {
             lines.add(LogLine("", isCmd = false, text = line))
+        }
+        trimLines()
+        renderScrollback(forceScrollBottom = shouldScroll)
+    }
+
+    /** Appends output marked non-persistent so secrets (e.g. `pass`) never touch scrollback.json. */
+    fun appendSensitiveOutput(text: String) {
+        if (text.isEmpty()) return
+        val shouldScroll = isNearBottom()
+        for (line in text.split('\n')) {
+            lines.add(LogLine("", isCmd = false, text = line, persist = false))
         }
         trimLines()
         renderScrollback(forceScrollBottom = shouldScroll)

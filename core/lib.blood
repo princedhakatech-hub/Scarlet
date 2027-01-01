@@ -65,6 +65,10 @@ namespace scarlet_core
 //  57 = ACTION_CLIP            (payload: "list"|"use <n>"|"qr <n>"|"note <n>"|"clear")
 //  58 = ACTION_FILES           (payload: "ls"|"open <n>"|"pick"|"dl"|"docs")
 //  59 = ACTION_HISTORY         (payload: "list"|"rm <n>"|"clear")
+//  60 = ACTION_TEMP_ALLOW      (payload: "list"|"cancel <app>"|"<app> <1..120>m")
+//  61 = ACTION_NET             (payload: "net"|"ip"|"dns <host>"|"ping <host> [count]")
+//  62 = ACTION_DEV             (payload: "pass ..."|"hash ..."|"b64 ..."|"epoch ..."|"tz ...")
+//  63 = ACTION_STORAGE         (payload: "df"|"clean")
 
 const MAX_INPUT_BYTES: u64 = 256u64
 const MAX_PROGRESS_IDX: u64 = 0x7FFF_FFFFu64
@@ -193,7 +197,7 @@ fn pack_prefixed(action: u64, prefix: [u8], src: [u8], mut out: [u8]) -> u64 {
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.18", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.19", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
@@ -386,6 +390,39 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         }
         if eq_bytes_ci(tok1, "history") || eq_bytes_ci(tok1, "hist") {
             return pack(59u64, "list", mut out)
+        }
+        if eq_bytes_ci(tok1, "allow-temp") {
+            return pack(60u64, "list", mut out)
+        }
+        if eq_bytes_ci(tok1, "net") {
+            return pack(61u64, "net", mut out)
+        }
+        if eq_bytes_ci(tok1, "ip") {
+            return pack(61u64, "ip", mut out)
+        }
+        if eq_bytes_ci(tok1, "dns") {
+            return pack(8u64, "usage: dns <host>", mut out)
+        }
+        if eq_bytes_ci(tok1, "ping") {
+            return pack(8u64, "usage: ping <host> [1..6]", mut out)
+        }
+        if eq_bytes_ci(tok1, "pass") {
+            return pack(62u64, "pass", mut out)
+        }
+        if eq_bytes_ci(tok1, "epoch") {
+            return pack(62u64, "epoch now", mut out)
+        }
+        if eq_bytes_ci(tok1, "hash") {
+            return pack(8u64, "usage: hash <md5|sha1|sha256|sha512> <text>", mut out)
+        }
+        if eq_bytes_ci(tok1, "b64") {
+            return pack(8u64, "usage: b64 <enc|dec> <text>", mut out)
+        }
+        if eq_bytes_ci(tok1, "tz") {
+            return pack(8u64, "usage: tz <HH:MM> <from> to <to>", mut out)
+        }
+        if eq_bytes_ci(tok1, "df") || eq_bytes_ci(tok1, "storage") {
+            return pack(63u64, "df", mut out)
         }
         if eq_bytes_ci(tok1, "voice") || eq_bytes_ci(tok1, "mic") {
             return pack(42u64, "", mut out)
@@ -609,6 +646,42 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
     }
     if eq_bytes_ci(tok1, "history") || eq_bytes_ci(tok1, "hist") {
         return pack(59u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "allow-temp") {
+        return pack(60u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "net") {
+        return pack_prefixed(61u64, "net ", rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "ip") {
+        return pack(61u64, "ip", mut out)
+    }
+    if eq_bytes_ci(tok1, "dns") {
+        return pack_prefixed(61u64, "dns ", rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "ping") {
+        return pack_prefixed(61u64, "ping ", rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "pass") {
+        return pack_prefixed(62u64, "pass ", rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "hash") {
+        return pack_prefixed(62u64, "hash ", rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "b64") {
+        return pack_prefixed(62u64, "b64 ", rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "epoch") {
+        return pack_prefixed(62u64, "epoch ", rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "tz") {
+        return pack_prefixed(62u64, "tz ", rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "storage") {
+        if rest2.len() == 0u64 && eq_bytes_ci(tok2, "clean") {
+            return pack(63u64, "clean", mut out)
+        }
+        return pack(63u64, rest1, mut out)
     }
     if eq_bytes_ci(tok1, "script") {
         return pack(36u64, rest1, mut out)
@@ -892,6 +965,102 @@ pub fn scarlet_synth_click(preset: u64, sample_rate: u64, key_kind: u64, mut out
     samples * 2u64
 }
 
+// Validates lowercase recipe ID: `^[a-z][a-z0-9_-]*\.[a-z0-9_-]+$`
+// Returns 1u64 if valid, 0u64 if invalid.
+@export("scarlet_validate_recipe_id")
+pub fn scarlet_validate_recipe_id(id: [u8]) -> u64 {
+    if id.len() < 3u64 || id.len() > 64u64 { return 0u64 }
+    let first = id[0u64]
+    if first < 97u8 || first > 122u8 { return 0u64 }
+    let dots: u64 = 0u64
+    let dot_idx: u64 = 0u64
+    let i: u64 = 0u64
+    while i < id.len() {
+        let b = id[i]
+        if b == 46u8 {
+            dots = dots + 1u64
+            dot_idx = i
+        } else {
+            let is_lower = b >= 97u8 && b <= 122u8
+            let is_digit = b >= 48u8 && b <= 57u8
+            let is_sep = b == 95u8 || b == 45u8
+            if !is_lower && !is_digit && !is_sep { return 0u64 }
+        }
+        i = i + 1u64
+    }
+    if dots == 1u64 && dot_idx >= 1u64 && dot_idx + 1u64 < id.len() { 1u64 } else { 0u64 }
+}
+
+// Case-insensitive fuzzy app matching score:
+//   exact = 1000, prefix = 500..700, substring = 250..350, subsequence = 100..150, none = 0
+@export("scarlet_fuzzy_score")
+pub fn scarlet_fuzzy_score(query: [u8], candidate: [u8]) -> u64 {
+    if query.len() == 0u64 || candidate.len() == 0u64 { return 0u64 }
+    if eq_bytes_ci(query, candidate) { return 1000u64 }
+
+    // Prefix match
+    if candidate.len() >= query.len() {
+        let pref_ok: bool = true
+        let p: u64 = 0u64
+        while p < query.len() {
+            if to_lower_ascii(query[p]) != to_lower_ascii(candidate[p]) {
+                pref_ok = false
+                break
+            }
+            p = p + 1u64
+        }
+        if pref_ok {
+            let cap_len = if candidate.len() > 200u64 { 200u64 } else { candidate.len() }
+            return 500u64 + (200u64 - cap_len)
+        }
+    }
+
+    // Substring match
+    if candidate.len() >= query.len() {
+        let max_start = candidate.len() - query.len()
+        let s: u64 = 1u64
+        while s <= max_start {
+            let sub_ok: bool = true
+            let j: u64 = 0u64
+            while j < query.len() {
+                if to_lower_ascii(query[j]) != to_lower_ascii(candidate[s + j]) {
+                    sub_ok = false
+                    break
+                }
+                j = j + 1u64
+            }
+            if sub_ok {
+                let cap_s = if s > 100u64 { 100u64 } else { s }
+                return 250u64 + (100u64 - cap_s)
+            }
+            s = s + 1u64
+        }
+    }
+
+    // Ordered subsequence match with consecutive bonus
+    let qi: u64 = 0u64
+    let ci: u64 = 0u64
+    let prev_match: u64 = 0u64
+    let has_prev: bool = false
+    let consec: u64 = 0u64
+    while qi < query.len() && ci < candidate.len() {
+        if to_lower_ascii(query[qi]) == to_lower_ascii(candidate[ci]) {
+            if has_prev && ci == prev_match + 1u64 {
+                consec = consec + 10u64
+            }
+            prev_match = ci
+            has_prev = true
+            qi = qi + 1u64
+        }
+        ci = ci + 1u64
+    }
+    if qi == query.len() {
+        let bonus = if consec > 50u64 { 50u64 } else { consec }
+        return 100u64 + bonus
+    }
+    0u64
+}
+
 // Pure Blood unit tests (executed via `blood test` on CI or host with linker).
 test "case insensitive commands and whitespace collapse" {
     let out: [u8; 256] = [0u8; 256]
@@ -1055,6 +1224,38 @@ test "open preserves payload casing and locklen validates bounds" {
     assert eq_bytes_exact(out[0u64..(tb_clr2 & 0xFFFF_FFFFu64)], "clear 2")
     assert (scarlet_route("gate cat social on", mut out) >> 32u64) == 49u64
     assert (scarlet_route("gate cat social off", mut out) >> 32u64) == 49u64
+    assert (scarlet_route("allow-temp", mut out) >> 32u64) == 60u64
+    assert (scarlet_route("allow-temp youtube 10m", mut out) >> 32u64) == 60u64
+    assert (scarlet_route("net", mut out) >> 32u64) == 61u64
+    assert (scarlet_route("ip", mut out) >> 32u64) == 61u64
+    assert (scarlet_route("dns example.com", mut out) >> 32u64) == 61u64
+    assert (scarlet_route("ping 1.1.1.1 2", mut out) >> 32u64) == 61u64
+    assert (scarlet_route("pass", mut out) >> 32u64) == 62u64
+    assert (scarlet_route("pass 24 --no-sym", mut out) >> 32u64) == 62u64
+    assert (scarlet_route("hash sha256 hello", mut out) >> 32u64) == 62u64
+    assert (scarlet_route("b64 enc hello", mut out) >> 32u64) == 62u64
+    assert (scarlet_route("epoch", mut out) >> 32u64) == 62u64
+    assert (scarlet_route("tz 14:30 ist to utc", mut out) >> 32u64) == 62u64
+    assert (scarlet_route("df", mut out) >> 32u64) == 63u64
+    assert (scarlet_route("storage", mut out) >> 32u64) == 63u64
+    let st_cl = scarlet_route("storage clean", mut out)
+    assert (st_cl >> 32u64) == 63u64
+    assert eq_bytes_exact(out[0u64..(st_cl & 0xFFFF_FFFFu64)], "clean")
+}
+
+test "blood recipe id validator and fuzzy app scorer" {
+    assert scarlet_validate_recipe_id("comm.tg") == 1u64
+    assert scarlet_validate_recipe_id("dev.gh_2-x") == 1u64
+    assert scarlet_validate_recipe_id("Comm.tg") == 0u64
+    assert scarlet_validate_recipe_id("comm") == 0u64
+    assert scarlet_validate_recipe_id("comm.") == 0u64
+    assert scarlet_validate_recipe_id(".tg") == 0u64
+    assert scarlet_validate_recipe_id("a.b.c") == 0u64
+    assert scarlet_fuzzy_score("camera", "Camera") == 1000u64
+    assert scarlet_fuzzy_score("cam", "Camera") > 500u64
+    assert scarlet_fuzzy_score("mer", "Camera") >= 250u64
+    assert scarlet_fuzzy_score("cmr", "Camera") >= 100u64
+    assert scarlet_fuzzy_score("xyz", "Camera") == 0u64
 }
 
 test "blood synth click generates valid 16-bit PCM" {

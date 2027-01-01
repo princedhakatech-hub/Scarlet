@@ -72,6 +72,10 @@ object ScarletNative {
     const val ACTION_CLIP = 57
     const val ACTION_FILES = 58
     const val ACTION_HISTORY = 59
+    const val ACTION_TEMP_ALLOW = 60
+    const val ACTION_NET = 61
+    const val ACTION_DEV = 62
+    const val ACTION_STORAGE = 63
 
     private const val TRAP_SENTINEL = -1L
     private const val MAX_CONSECUTIVE_TRAPS = 3
@@ -121,6 +125,33 @@ object ScarletNative {
     @JvmStatic private external fun nativeLastTrapCode(): Int
     @JvmStatic private external fun nativeLastTrapMsg(): String
     @JvmStatic private external fun nativeSynthClick(preset: Int, sampleRate: Int, keyKind: Int, outBuf: ByteArray): Int
+    @JvmStatic private external fun nativeValidateRecipeId(idBytes: ByteArray): Long
+    @JvmStatic private external fun nativeFuzzyScore(queryBytes: ByteArray, candBytes: ByteArray): Long
+
+    /** Validates a lowercase recipe ID (`cat.name`) directly in Blood native core. */
+    fun validateRecipeId(id: String): Boolean? {
+        if (!isNativeReady) return null
+        return try {
+            nativeValidateRecipeId(id.toByteArray(StandardCharsets.UTF_8)) == 1L
+        } catch (t: Throwable) {
+            lastTrapSummary = "validateRecipeId exc: ${t.message ?: t.javaClass.simpleName}"
+            null
+        }
+    }
+
+    /** Scores fuzzy match quality directly in Blood native core (exact=1000, prefix=500+, sub=250+, seq=100+, none=0). */
+    fun fuzzyScore(query: String, candidate: String): Int? {
+        if (!isNativeReady) return null
+        return try {
+            nativeFuzzyScore(
+                query.toByteArray(StandardCharsets.UTF_8),
+                candidate.toByteArray(StandardCharsets.UTF_8)
+            ).toInt()
+        } catch (t: Throwable) {
+            lastTrapSummary = "fuzzyScore exc: ${t.message ?: t.javaClass.simpleName}"
+            null
+        }
+    }
 
     /** Synthesizes a 16-bit LE mono PCM click waveform directly via Blood's native DSP. */
     fun synthClick(preset: Int, sampleRate: Int, keyKind: Int, outBuf: ByteArray): Int {
@@ -334,6 +365,17 @@ object ScarletNative {
                 "clip" -> RouteResult(ACTION_CLIP, "list", false)
                 "files" -> RouteResult(ACTION_FILES, "ls", false)
                 "history", "hist" -> RouteResult(ACTION_HISTORY, "list", false)
+                "allow-temp" -> RouteResult(ACTION_TEMP_ALLOW, "list", false)
+                "net" -> RouteResult(ACTION_NET, "net", false)
+                "ip" -> RouteResult(ACTION_NET, "ip", false)
+                "dns" -> RouteResult(ACTION_UNKNOWN, "usage: dns <host>", false)
+                "ping" -> RouteResult(ACTION_UNKNOWN, "usage: ping <host> [1..6]", false)
+                "pass" -> RouteResult(ACTION_DEV, "pass", false)
+                "epoch" -> RouteResult(ACTION_DEV, "epoch now", false)
+                "hash" -> RouteResult(ACTION_UNKNOWN, "usage: hash <md5|sha1|sha256|sha512> <text>", false)
+                "b64" -> RouteResult(ACTION_UNKNOWN, "usage: b64 <enc|dec> <text>", false)
+                "tz" -> RouteResult(ACTION_UNKNOWN, "usage: tz <HH:MM> <from> to <to>", false)
+                "df", "storage" -> RouteResult(ACTION_STORAGE, "df", false)
                 else -> if (isRecipeDotCmd(t1)) RouteResult(ACTION_CMD, "exec:$trimmed", false)
                 else RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)
             }
@@ -381,6 +423,18 @@ object ScarletNative {
             "clip" -> RouteResult(ACTION_CLIP, rest1, false)
             "files" -> RouteResult(ACTION_FILES, rest1, false)
             "history", "hist" -> RouteResult(ACTION_HISTORY, rest1, false)
+            "allow-temp" -> RouteResult(ACTION_TEMP_ALLOW, rest1, false)
+            "net" -> RouteResult(ACTION_NET, "net $rest1", false)
+            "ip" -> RouteResult(ACTION_NET, "ip", false)
+            "dns" -> RouteResult(ACTION_NET, "dns $rest1", false)
+            "ping" -> RouteResult(ACTION_NET, "ping $rest1", false)
+            "pass" -> RouteResult(ACTION_DEV, "pass $rest1", false)
+            "hash" -> RouteResult(ACTION_DEV, "hash $rest1", false)
+            "b64" -> RouteResult(ACTION_DEV, "b64 $rest1", false)
+            "epoch" -> RouteResult(ACTION_DEV, "epoch $rest1", false)
+            "tz" -> RouteResult(ACTION_DEV, "tz $rest1", false)
+            "storage" -> if (parts.size == 2 && t2 == "clean") RouteResult(ACTION_STORAGE, "clean", false)
+            else RouteResult(ACTION_STORAGE, rest1, false)
             "prompt" -> if (parts.size == 2 && t2 == "reset") RouteResult(ACTION_PROMPT, "reset", false)
             else RouteResult(ACTION_PROMPT, rest1, false)
             "script" -> RouteResult(ACTION_SCRIPT, rest1, false)

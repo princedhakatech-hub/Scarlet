@@ -5,7 +5,7 @@ import java.util.Locale
 /**
  * Single source of truth for Scarlet's interactive, color-coded, categorized
  * in-shell Command Guide (`commands`, `cmds`, `help`, `?`, `man <cmd>`).
- * Covers ALL Blood actions 0..59 plus shell syntax (`&&`, `=`, `gate games on|off`, `gate cat`, `exit-launcher`).
+ * Covers ALL Blood actions 0..63 plus shell syntax (`&&`, `=`, `gate games on|off`, `gate cat`, `exit-launcher`).
  */
 object ScarletCommandCatalog {
 
@@ -131,6 +131,12 @@ object ScarletCommandCatalog {
             summary = "Remove an app from the gated list so it opens instantly again.",
             example = "allow youtube", example2 = "allow instagram",
             categoryId = 2, keywords = listOf("unblock", "ungate", "unhide"), actionCodes = listOf(49)
+        ),
+        CommandEntry(
+            name = "allow-temp", args = "<app> <1..120>m | list | cancel <app>", aliases = emptyList(), badge = Badge.GATED,
+            summary = "Temporarily unlock a gated app, auto-return & re-gate when timer expires.",
+            example = "allow-temp youtube 10m", example2 = "allow-temp list",
+            categoryId = 2, keywords = listOf("temp", "timed", "temporary", "unlock", "expiry"), actionCodes = listOf(60)
         ),
         CommandEntry(
             name = "locklen", args = "<12..64>", aliases = emptyList(), badge = Badge.INSTANT,
@@ -353,6 +359,18 @@ object ScarletCommandCatalog {
             categoryId = 7, keywords = listOf("termux", "bash", "linux", "pkg", "python"), actionCodes = listOf(53)
         ),
         CommandEntry(
+            name = "net", args = "[ip|dns <host>|ping <host> [n]]", aliases = listOf("ip", "dns", "ping"), badge = Badge.INSTANT,
+            summary = "Linux network tools: link status, local IPs, DNS lookup & TCP ping.",
+            example = "ip", example2 = "ping 1.1.1.1 3",
+            categoryId = 5, keywords = listOf("network", "wifi", "ipv4", "ipv6", "latency", "rtt"), actionCodes = listOf(61)
+        ),
+        CommandEntry(
+            name = "pass", args = "[12..64] [--no-sym]", aliases = listOf("hash", "b64", "epoch", "tz"), badge = Badge.SHELL,
+            summary = "Offline dev/sec kit: CSPRNG pass (sensitive), hash, Base64, epoch & tz.",
+            example = "pass 24", example2 = "tz 14:30 ist to utc",
+            categoryId = 7, keywords = listOf("password", "sha256", "md5", "base64", "unix", "timezone"), actionCodes = listOf(62)
+        ),
+        CommandEntry(
             name = "clip", args = "[list|use|qr|note|clear]", aliases = emptyList(), badge = Badge.INSTANT,
             summary = "In-RAM clipboard history (max 20, skips sensitive passwords/OTPs).",
             example = "clip", example2 = "clip qr 1",
@@ -439,6 +457,12 @@ object ScarletCommandCatalog {
             summary = "Opt-in screen-time tracker (hides all gated apps & games by count).",
             example = "usage", example2 = "usage setup",
             categoryId = 9, keywords = listOf("screentime", "digital wellbeing", "time"), actionCodes = listOf(56)
+        ),
+        CommandEntry(
+            name = "df", args = "", aliases = listOf("storage", "storage clean"), badge = Badge.INSTANT,
+            summary = "Structured storage/RAM/Scarlet footprint report & safe temp cache cleaner.",
+            example = "df", example2 = "storage clean",
+            categoryId = 9, keywords = listOf("disk", "space", "ram", "cache", "clean", "size"), actionCodes = listOf(63)
         ),
         CommandEntry(
             name = "diag", args = "", aliases = emptyList(), badge = Badge.INSTANT,

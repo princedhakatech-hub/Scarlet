@@ -53,6 +53,7 @@ class MainActivity : Activity() {
         data object ShowGates : PendingGate()
         data class AllowApp(val app: InstalledApp) : PendingGate()
         data class AllowPackage(val pkg: String) : PendingGate()
+        data class TempAllowApp(val app: InstalledApp, val mins: Int) : PendingGate()
         data object DisableAutoGateGames : PendingGate()
         data class AllowCategory(val cat: String, val pkgs: Set<String>, val disableGames: Boolean) : PendingGate()
         data class WeakenLockLen(val newLen: Int) : PendingGate()
@@ -347,7 +348,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.18"
+        }.getOrNull() ?: "0.0.19"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -462,9 +463,9 @@ class MainActivity : Activity() {
         pendingMode = "share"
         terminalView.appendOutput(
             "shared text: \"${shared.take(80)}\"\n" +
-                "  [1] save note   [2] qr   [3] copy   [4] open url   [5] cancel"
+                "  [1] note   [2] qr   [3] clip   [4] tx   [5] search (g)   [6] cancel"
         )
-        terminalView.setContextHint("share: pick [1-5] or ESC to cancel")
+        terminalView.setContextHint("share: pick [1-6] or run any command to cancel")
     }
 
     override fun onRequestPermissionsResult(
@@ -579,6 +580,8 @@ class MainActivity : Activity() {
         actions.resetNetSpeedBaseline()
         actions.refreshApps()
         maybeAutoRelockByTimeout()
+        checkExpiredTempUnlocks()
+        ScarletTempReturnReceiver.cancelNotification(this)
         if (onboardingView.visibility == View.VISIBLE) onboardingView.refresh()
         if (dashboardView.visibility == View.VISIBLE) dashboardView.refresh()
         if (prefs.isLocked && lockView.visibility != View.VISIBLE) {
@@ -742,7 +745,7 @@ class MainActivity : Activity() {
     }
 
     private fun launchAppWithGateCheck(app: InstalledApp) {
-        if (actions.isEffectivelyGated(app.packageName, prefs.getGatedPackages(), prefs.autoGateGames)) {
+        if (actions.isEffectivelyGated(app.packageName, prefs.getGatedPackages(), prefs.autoGateGames, prefs.getTempUnlocks())) {
             promptGate(
                 PendingGate.LaunchApp(app),
                 "UNLOCK TO OPEN: ${app.label.lowercase(Locale.ROOT)}"
@@ -778,6 +781,17 @@ class MainActivity : Activity() {
         }
         val note = prefs.pinnedHudText
         if (note.isNotBlank()) parts.add(note)
+        val tmpMap = prefs.getTempUnlocks()
+        if (tmpMap.isNotEmpty()) {
+            val activeTmp = tmpMap.entries.filter { it.value > now }.minByOrNull { it.value }
+            if (activeTmp != null) {
+                val remSec = ((activeTmp.value - now) / 1000L).coerceAtLeast(0L)
+                val lbl = actions.appLabelForPackage(activeTmp.key).lowercase(Locale.ROOT).take(12)
+                parts.add(String.format(Locale.US, "TMP %s %02d:%02d", lbl, remSec / 60L, remSec % 60L))
+            } else {
+                checkExpiredTempUnlocks()
+            }
+        }
         terminalView.updateHudBanner(if (parts.isEmpty()) null else parts.joinToString("  |  "))
     }
 
@@ -813,6 +827,17 @@ class MainActivity : Activity() {
                 set.remove(gate.pkg)
                 prefs.saveGatedPackages(set)
                 terminalView.appendOutput("[ok] allowed: ${gate.pkg} (no string needed)")
+            }
+            is PendingGate.TempAllowApp -> {
+                val expiry = System.currentTimeMillis() + gate.mins * 60_000L
+                val map = prefs.getTempUnlocks()
+                map[gate.app.packageName] = expiry
+                prefs.saveTempUnlocks(map)
+                val label = gate.app.label.lowercase(Locale.ROOT)
+                ScarletTempReturnReceiver.schedule(this, gate.app.packageName, label, expiry)
+                refreshHudBanner()
+                terminalView.appendOutput("[ok] temp unlocked $label for ${gate.mins}m — auto-returns on expiry")
+                handleOpenResult(actions.launchApp(gate.app), "open")
             }
             is PendingGate.DisableAutoGateGames -> {
                 prefs.autoGateGames = false
@@ -1182,12 +1207,18 @@ class MainActivity : Activity() {
                             else terminalView.appendOutput("[err] text too long for QR (max 134B)")
                         }
                         3 -> {
-                            if (actions.copyToClipboard(share)) terminalView.appendOutput("[ok] copied to clipboard")
-                            else terminalView.appendOutput("[err] clipboard unavailable")
+                            if (actions.copyToClipboard(share, "Scarlet shared")) {
+                                captureClipboardSnapshot()
+                                terminalView.appendOutput("[ok] saved to RAM clipboard (`clip`)")
+                            } else terminalView.appendOutput("[err] clipboard unavailable")
                         }
                         4 -> {
-                            if (actions.openUrl(share)) terminalView.appendOutput("opening shared url...")
-                            else terminalView.appendOutput("[err] not a valid http/https URL")
+                            val (_, msg) = actions.runTermuxCommand("printf '%s\\n' '${share.replace("'", "'\\''")}'")
+                            terminalView.appendOutput(msg)
+                        }
+                        5 -> {
+                            if (actions.openWebSearch("g", share)) terminalView.appendOutput("searching google...")
+                            else terminalView.appendOutput("[err] browser unavailable")
                         }
                         else -> terminalView.appendOutput("share cancelled")
                     }
@@ -1402,6 +1433,28 @@ class MainActivity : Activity() {
             ScarletNative.ACTION_CLIP -> handleClipCommand(res.message)
             ScarletNative.ACTION_FILES -> handleFilesCommand(res.message)
             ScarletNative.ACTION_HISTORY -> handleHistoryCommand(res.message)
+            ScarletNative.ACTION_TEMP_ALLOW -> handleTempAllowCommand(res.message)
+            ScarletNative.ACTION_NET -> {
+                val netArg = res.message
+                val appCtx = applicationContext
+                terminalView.appendOutput("running ${netArg.substringBefore(' ')}...")
+                Thread {
+                    val out = ScarletNetTools.run(appCtx, actions, netArg)
+                    runOnUiThread { if (!destroyedFlag) terminalView.appendOutput(out) }
+                }.start()
+            }
+            ScarletNative.ACTION_DEV -> {
+                val dr = ScarletDevTools.run(this, res.message)
+                if (dr.sensitive) terminalView.appendSensitiveOutput(dr.text)
+                else terminalView.appendOutput(dr.text)
+            }
+            ScarletNative.ACTION_STORAGE -> {
+                if (res.message == "clean") {
+                    terminalView.appendOutput(ScarletStorage.cleanCache(this))
+                } else {
+                    terminalView.appendOutput(ScarletStorage.report(this, actions))
+                }
+            }
             ScarletNative.ACTION_TEXT -> {
                 if (trimmed.equals("sysinfo", true) || trimmed.equals("si", true)) {
                     terminalView.appendOutput(actions.sysInfoLines(prefs))
@@ -2672,6 +2725,90 @@ class MainActivity : Activity() {
                     .onFailure { terminalView.appendOutput("[err] file picker unavailable") }
             }
             else -> terminalView.appendOutput("[err] usage: files [ls|open <n>|pick|dl|docs]")
+        }
+    }
+
+    private fun checkExpiredTempUnlocks() {
+        val now = System.currentTimeMillis()
+        val map = prefs.getTempUnlocks()
+        val expiredLabels = mutableListOf<String>()
+        val it = map.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (e.value <= now) {
+                expiredLabels.add(actions.appLabelForPackage(e.key).lowercase(Locale.ROOT))
+                it.remove()
+            }
+        }
+        if (expiredLabels.isNotEmpty()) prefs.saveTempUnlocks(map)
+        expiredLabels.addAll(prefs.drainExpiredTempNotices())
+        for (lbl in expiredLabels.distinct()) {
+            terminalView.appendOutput("[ok] temp unlock expired & re-gated: $lbl")
+        }
+    }
+
+    private fun handleTempAllowCommand(arg: String) {
+        val parts = arg.trim().split(Regex("\\s+"))
+        val sub = parts.getOrNull(0)?.lowercase(Locale.ROOT).orEmpty()
+        when {
+            sub.isEmpty() || sub == "list" -> {
+                val now = System.currentTimeMillis()
+                val map = prefs.getTempUnlocks().filterValues { it > now }
+                if (map.isEmpty()) {
+                    terminalView.appendOutput("no active temp unlocks (usage: allow-temp <app> <1..120>m)")
+                    return
+                }
+                val sb = StringBuilder("active temp unlocks (${map.size}):\n")
+                for ((pkg, exp) in map) {
+                    val remSec = ((exp - now) / 1000L).coerceAtLeast(0L)
+                    val lbl = actions.appLabelForPackage(pkg).lowercase(Locale.ROOT)
+                    sb.append(String.format(Locale.US, "  • %s  %02d:%02d left\n", lbl, remSec / 60L, remSec % 60L))
+                }
+                sb.append("  cancel: allow-temp cancel <app>")
+                terminalView.appendOutput(sb.toString())
+            }
+            sub == "cancel" -> {
+                val query = parts.drop(1).joinToString(" ").trim()
+                if (query.isEmpty()) {
+                    terminalView.appendOutput("[err] usage: allow-temp cancel <app>")
+                    return
+                }
+                val (single, _) = actions.resolveInstalledApp(query)
+                val map = prefs.getTempUnlocks()
+                val targetPkg = single?.packageName ?: map.keys.firstOrNull { it.contains(query, true) }
+                if (targetPkg != null && map.remove(targetPkg) != null) {
+                    prefs.saveTempUnlocks(map)
+                    ScarletTempReturnReceiver.cancel(this, targetPkg)
+                    refreshHudBanner()
+                    terminalView.appendOutput("[ok] temp unlock cancelled & re-gated: ${actions.appLabelForPackage(targetPkg).lowercase(Locale.ROOT)}")
+                } else {
+                    terminalView.appendOutput("[err] no active temp unlock matching '$query'")
+                }
+            }
+            else -> {
+                if (parts.size < 2) {
+                    terminalView.appendOutput("[err] usage: allow-temp <app> <1..120>m | list | cancel <app>")
+                    return
+                }
+                val durRaw = parts.last().lowercase(Locale.ROOT).removeSuffix("m")
+                val mins = durRaw.toIntOrNull()
+                if (mins == null || mins !in 1..120) {
+                    terminalView.appendOutput("[err] duration must be 1..120 minutes (e.g. allow-temp youtube 10m)")
+                    return
+                }
+                val appQuery = parts.dropLast(1).joinToString(" ").trim()
+                val (single, multi) = actions.resolveInstalledApp(appQuery)
+                when {
+                    single != null -> {
+                        promptGate(
+                            PendingGate.TempAllowApp(single, mins),
+                            "TEMP UNLOCK ${mins}m: ${single.label.lowercase(Locale.ROOT)}"
+                        )
+                    }
+                    multi.isNotEmpty() -> handleOpenResult(OpenResult.Multiple(multi), "open")
+                    else -> terminalView.appendOutput("[err] app not found: $appQuery")
+                }
+            }
         }
     }
 

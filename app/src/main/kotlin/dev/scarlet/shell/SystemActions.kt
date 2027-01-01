@@ -386,8 +386,16 @@ class SystemActions(private val context: Context) {
         }
     }
 
-    fun isEffectivelyGated(pkg: String, gatedSet: Set<String>, autoGateGames: Boolean): Boolean =
-        pkg in gatedSet || (autoGateGames && isGamePackage(pkg))
+    fun isEffectivelyGated(
+        pkg: String,
+        gatedSet: Set<String>,
+        autoGateGames: Boolean,
+        tempUnlocks: Map<String, Long> = emptyMap()
+    ): Boolean {
+        val exp = tempUnlocks[pkg]
+        if (exp != null && exp > System.currentTimeMillis()) return false
+        return pkg in gatedSet || (autoGateGames && isGamePackage(pkg))
+    }
 
     fun countGatedInstalled(gatedSet: Set<String>, autoGateGames: Boolean): Int {
         if (appsCache.isEmpty()) refreshApps()
@@ -944,7 +952,17 @@ class SystemActions(private val context: Context) {
         val first = listApps(q)
         if (first.isNotEmpty()) return first
         refreshApps()
-        return listApps(q)
+        val refreshed = listApps(q)
+        if (refreshed.isNotEmpty()) return refreshed
+        // Blood 0.0.28 native fuzzy subsequence fallback (`cam` / `wsp` -> WhatsApp!)
+        return appsCache
+            .mapNotNull { app ->
+                val score = ScarletNative.fuzzyScore(q, app.label) ?: return@mapNotNull null
+                if (score >= 100) app to score else null
+            }
+            .sortedWith(compareByDescending<Pair<InstalledApp, Int>> { it.second }.thenBy { it.first.label.lowercase(Locale.ROOT) })
+            .map { it.first }
+            .take(6)
     }
 
     fun openApp(query: String): OpenResult {
