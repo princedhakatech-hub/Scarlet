@@ -62,6 +62,7 @@ object ScarletNative {
     const val ACTION_REPLY = 47
     const val ACTION_NORMAL = 48
     const val ACTION_GATE = 49
+    const val ACTION_PROMPT = 50
 
     private const val TRAP_SENTINEL = -1L
     private const val MAX_CONSECUTIVE_TRAPS = 3
@@ -241,7 +242,7 @@ object ScarletNative {
                 "clear", "cls" -> RouteResult(ACTION_CLEAR, "", false)
                 "help", "?" -> RouteResult(
                     ACTION_TEXT,
-                    "cmds: camera, dialer, open <app>, gate/allow/gates, normal, pay/gpay/phonepe/scan, msgs, reply <id> <msg>, notif, wa/sms/call, config, tab, theme, note, = <expr>, hud, timer, lock, update, help",
+                    "cmds: camera, dialer, open <app>, gate/allow/gates, normal, pay/gpay/phonepe/scan, msgs, reply <id> <msg>, prompt <sym>, notif, wa/sms/call, config, tab, theme, note, = <expr>, hud, timer, lock, update, help",
                     false
                 )
                 "config", "cfg" -> RouteResult(ACTION_CONFIG, "", false)
@@ -269,6 +270,7 @@ object ScarletNative {
                 "normal", "home" -> RouteResult(ACTION_NORMAL, "", false)
                 "gates", "gate" -> RouteResult(ACTION_GATE, "list", false)
                 "allow" -> RouteResult(ACTION_UNKNOWN, "usage: allow <app>", false)
+                "prompt" -> RouteResult(ACTION_PROMPT, "status", false)
                 "voice", "mic" -> RouteResult(ACTION_VOICE, "", false)
                 "sos" -> RouteResult(ACTION_SOS, "trigger", false)
                 "call" -> RouteResult(ACTION_UNKNOWN, "usage: call <number|name>", false)
@@ -326,6 +328,8 @@ object ScarletNative {
             "gate" -> if (parts.size == 2 && t2 == "list") RouteResult(ACTION_GATE, "list", false)
             else RouteResult(ACTION_GATE, trimmed, false)
             "allow" -> RouteResult(ACTION_GATE, trimmed, false)
+            "prompt" -> if (parts.size == 2 && t2 == "reset") RouteResult(ACTION_PROMPT, "reset", false)
+            else RouteResult(ACTION_PROMPT, rest1, false)
             "script" -> RouteResult(ACTION_SCRIPT, rest1, false)
             "call" -> RouteResult(ACTION_CALL, rest1, false)
             "contact" -> RouteResult(ACTION_CONTACT, rest1, false)

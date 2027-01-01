@@ -56,6 +56,27 @@ class ScarletPrefs(context: Context) {
         private const val KEY_SOS_NUMBER = "sos_number"
         private const val KEY_GATED_PACKAGES_JSON = "gated_packages_json"
         private const val KEY_DEFAULT_PAY_PKG = "default_pay_pkg"
+        private const val KEY_PROMPT_SYMBOL = "prompt_symbol"
+
+        val PROMPT_PRESETS: List<String> = listOf(">", "$", "₹", "#", "λ", "»", "→", "€", "⚡", "🩸")
+
+        /** Strips control chars/newlines and caps length cleanly to 8 code points / 16 UTF-16 chars. */
+        fun sanitizePromptSymbol(raw: String): String {
+            val cleaned = buildString {
+                var codePoints = 0
+                var i = 0
+                while (i < raw.length && codePoints < 8 && length < 16) {
+                    val cp = raw.codePointAt(i)
+                    val charCount = Character.charCount(cp)
+                    if (cp >= 0x20 && cp != 0x7F && !(length + charCount > 16)) {
+                        appendCodePoint(cp)
+                        codePoints++
+                    }
+                    i += charCount
+                }
+            }.trim()
+            return cleaned.ifEmpty { ">" }
+        }
 
         private const val KEY_UPDATE_ETAG = "update_etag"
         private const val KEY_UPDATE_JSON = "update_json"
@@ -170,6 +191,10 @@ class ScarletPrefs(context: Context) {
     var defaultPayPkg: String
         get() = safeString(KEY_DEFAULT_PAY_PKG, "")
         set(value) = prefs.edit().putString(KEY_DEFAULT_PAY_PKG, value.trim().take(120)).apply()
+
+    var promptSymbol: String
+        get() = sanitizePromptSymbol(safeString(KEY_PROMPT_SYMBOL, ">"))
+        set(value) = prefs.edit().putString(KEY_PROMPT_SYMBOL, sanitizePromptSymbol(value)).apply()
 
     fun getGatedPackages(): MutableSet<String> {
         if (!prefs.contains(KEY_GATED_PACKAGES_JSON)) {

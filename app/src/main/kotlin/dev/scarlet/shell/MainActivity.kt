@@ -315,7 +315,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.9"
+        }.getOrNull() ?: "0.0.10"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -353,6 +353,7 @@ class MainActivity : Activity() {
         terminalView.setPreviewEnabled(prefs.previewBarEnabled)
         terminalView.setZenMode(prefs.zenMode)
         terminalView.imeView.hapticsEnabled = prefs.hapticsEnabled
+        terminalView.setPromptSymbol(prefs.promptSymbol)
         terminalView.applyThemeAndFont(prefs.fontScale)
         lockView.setHapticsEnabled(prefs.hapticsEnabled)
         lockView.applyTheme()
@@ -1163,6 +1164,7 @@ class MainActivity : Activity() {
             ScarletNative.ACTION_REPLY -> handleReplyCommand(res.message)
             ScarletNative.ACTION_NORMAL -> promptGate(PendingGate.NormalHome, "UNLOCK: normal home")
             ScarletNative.ACTION_GATE -> handleGateCommand(res.message)
+            ScarletNative.ACTION_PROMPT -> handlePromptCommand(res.message)
             ScarletNative.ACTION_TEXT -> {
                 if (trimmed.equals("sysinfo", true) || trimmed.equals("si", true)) {
                     terminalView.appendOutput(actions.sysInfoLines(prefs))
@@ -1173,7 +1175,7 @@ class MainActivity : Activity() {
                             "pay:    pay [upi@id] [amt] | gpay | phonepe | paytm | bharatpe | bhim | scan\n" +
                             "comms:  msgs | reply <id> <msg> | notif [app|clear|setup] | call | sms | wa\n" +
                             "hw/web: torch [on|off] | wifi..sound | g | yt | map | url | qr | voice | sos\n" +
-                            "shell:  alias | macro | && | script | note | = <expr> | export | import | sh\n" +
+                            "shell:  prompt <sym> | alias | macro | && | script | note | = <expr> | export\n" +
                             "deck:   config | tab | theme | hud | timer | drawer | setup | stats | diag"
                     )
                 } else terminalView.appendOutput(res.message)
@@ -1500,6 +1502,36 @@ class MainActivity : Activity() {
             prefs.saveGatedPackages(set)
             if (removed) terminalView.appendOutput("[ok] allowed: $label (opens instantly)")
             else terminalView.appendOutput("[ok] $label is already ungated")
+        }
+    }
+
+    private fun handlePromptCommand(arg: String) {
+        val trimmed = arg.trim()
+        when (trimmed) {
+            "", "status" -> {
+                val presets = ScarletPrefs.PROMPT_PRESETS.joinToString("  ")
+                terminalView.appendOutput(
+                    "prompt symbol: '${prefs.promptSymbol}'\n" +
+                        "  presets: $presets\n" +
+                        "  usage: prompt <symbol|emoji>  |  prompt reset"
+                )
+            }
+            "reset" -> {
+                prefs.promptSymbol = ">"
+                applyPreferences()
+                terminalView.appendOutput("[ok] prompt reset to '>'")
+            }
+            else -> {
+                val hasPrintable = trimmed.codePoints().anyMatch { it >= 0x20 && it != 0x7F }
+                if (!hasPrintable) {
+                    terminalView.appendOutput("[err] invalid prompt symbol")
+                    return
+                }
+                val sym = ScarletPrefs.sanitizePromptSymbol(trimmed)
+                prefs.promptSymbol = sym
+                applyPreferences()
+                terminalView.appendOutput("[ok] prompt = $sym")
+            }
         }
     }
 

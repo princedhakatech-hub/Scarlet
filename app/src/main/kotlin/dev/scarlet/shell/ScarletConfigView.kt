@@ -86,6 +86,13 @@ class ScarletConfigView(
             onSettingsChanged()
             rebuild()
         }
+        addOptionRow("prompt symbol (cmd: prompt <any>)", prefs.promptSymbol) {
+            val presets = ScarletPrefs.PROMPT_PRESETS
+            val idx = presets.indexOf(prefs.promptSymbol)
+            prefs.promptSymbol = if (idx < 0) presets[0] else presets[(idx + 1) % presets.size]
+            onSettingsChanged()
+            rebuild()
+        }
         addOptionRow("font scale", prefs.fontScale.uppercase()) {
             val scales = listOf("sm", "md", "lg")
             prefs.fontScale = scales[(scales.indexOf(prefs.fontScale) + 1) % scales.size]

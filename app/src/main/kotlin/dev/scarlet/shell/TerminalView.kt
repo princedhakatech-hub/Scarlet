@@ -55,6 +55,7 @@ class TerminalView(
     private var customHint: String? = null
     private var zenMode = false
     private var previewEnabled = true
+    private var promptSymbol: String = ">"
 
     private val topBar: LinearLayout
     private val topDivider: View
@@ -99,6 +100,7 @@ class TerminalView(
         "call ", "contact ", "sms ", "wa ", "notif", "notif setup", "notif clear",
         "msgs", "reply ", "pay", "pay set ", "gpay", "phonepe", "bharatpe", "paytm", "bhim",
         "scan", "qr scan", "normal", "home", "gate ", "allow ", "gates",
+        "prompt", "prompt ", "prompt reset",
         "relock gate", "relock screen-strict", "relock screen", "relock 5m", "relock 15m", "relock 30m", "relock off",
         "voice", "sh ", "sos", "sos set "
     )
@@ -391,6 +393,20 @@ class TerminalView(
         updatePreview()
     }
 
+    fun setPromptSymbol(symbol: String) {
+        val clean = ScarletPrefs.sanitizePromptSymbol(symbol)
+        if (promptSymbol == clean) return
+        promptSymbol = clean
+        renderScrollback(forceScrollBottom = false)
+        renderPrompt()
+    }
+
+    private fun formatPromptLabel(): String = if (ScarletPalette.isHudTheme) {
+        if (promptSymbol == ">") "PS scarlet:\\> " else "PS scarlet:\\$promptSymbol "
+    } else {
+        if (promptSymbol == ">") "scarlet> " else "scarlet $promptSymbol "
+    }
+
     fun applyThemeAndFont(fontScale: String) {
         val mult = ScarletPalette.fontMultiplier(fontScale)
         setBackgroundColor(ScarletPalette.BLACK)
@@ -622,7 +638,7 @@ class TerminalView(
             return
         }
         scrollbackView.visibility = View.VISIBLE
-        val promptLabel = if (ScarletPalette.isHudTheme) "PS scarlet:\\> " else "scarlet> "
+        val promptLabel = formatPromptLabel()
         val sb = SpannableStringBuilder()
         for (entry in lines) {
             if (entry.isCmd) {
@@ -652,7 +668,7 @@ class TerminalView(
     }
 
     private fun renderPrompt() {
-        val promptLabel = if (ScarletPalette.isHudTheme) "PS scarlet:\\> " else "scarlet> "
+        val promptLabel = formatPromptLabel()
         val sb = SpannableStringBuilder()
 
         val pStart = sb.length
