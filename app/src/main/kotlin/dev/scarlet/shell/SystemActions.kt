@@ -3,6 +3,7 @@ package dev.scarlet.shell
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
@@ -395,10 +396,46 @@ class SystemActions(private val context: Context) {
         }
     }
 
-    fun launchCamera(): Boolean = tryStart(
-        Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
-        Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-    )
+    /**
+     * Launches the real system default Camera app directly (zero Android ResolverActivity chooser
+     * when multiple camera apps like `com.android.camera` + `com.vivo.alphacamera` exist!).
+     */
+    fun launchCamera(): Boolean {
+        val stillIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+        val systemPkgs = runCatching {
+            pm.queryIntentActivities(stillIntent, 0)
+                .filter { info ->
+                    val flags = info.activityInfo?.applicationInfo?.flags ?: 0
+                    (flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                }
+                .mapNotNull { it.activityInfo?.packageName }
+                .distinct()
+        }.getOrDefault(emptyList())
+
+        val preferredOrder = listOf(
+            "com.android.camera",
+            "com.google.android.GoogleCamera",
+            "com.sec.android.app.camera",
+            "com.oneplus.camera",
+            "com.oplus.camera",
+            "com.vivo.camera"
+        )
+        val targetPkg = preferredOrder.firstOrNull { it in systemPkgs } ?: systemPkgs.firstOrNull()
+        if (targetPkg != null) {
+            val targetedStill = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).setPackage(targetPkg)
+            val targetedLaunch = pm.getLaunchIntentForPackage(targetPkg)
+            val started = if (targetedLaunch != null) {
+                tryStart(targetedStill, targetedLaunch)
+            } else {
+                tryStart(targetedStill)
+            }
+            if (started) return true
+        }
+        return tryStart(
+            Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+            Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+        )
+    }
 
     fun launchDialer(): Boolean = tryStart(Intent(Intent.ACTION_DIAL))
 
