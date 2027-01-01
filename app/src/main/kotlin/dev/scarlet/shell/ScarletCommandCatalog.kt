@@ -5,7 +5,7 @@ import java.util.Locale
 /**
  * Single source of truth for Scarlet's interactive, color-coded, categorized
  * in-shell Command Guide (`commands`, `cmds`, `help`, `?`, `man <cmd>`).
- * Covers ALL Blood actions 0..51 plus shell syntax (`&&`, `=`, `gate games on|off`, `exit-launcher`).
+ * Covers ALL Blood actions 0..59 plus shell syntax (`&&`, `=`, `gate games on|off`, `gate cat`, `exit-launcher`).
  */
 object ScarletCommandCatalog {
 
@@ -113,6 +113,12 @@ object ScarletCommandCatalog {
             summary = "Auto-detect & hide all Android games (`on` instant; `off` gated).",
             example = "gate games on", example2 = "gate games off",
             categoryId = 2, keywords = listOf("games", "auto", "kids", "hide"), actionCodes = listOf(49)
+        ),
+        CommandEntry(
+            name = "gate cat", args = "<social|entertainment|games|all> <on|off>", aliases = emptyList(), badge = Badge.GATED,
+            summary = "Bulk-gate entire app categories (`on` instant; `off` requires long string).",
+            example = "gate cat social on", example2 = "gate cat entertainment on",
+            categoryId = 2, keywords = listOf("category", "social", "ott", "video", "bulk"), actionCodes = listOf(49)
         ),
         CommandEntry(
             name = "gates", args = "", aliases = listOf("gate list"), badge = Badge.GATED,
@@ -252,6 +258,18 @@ object ScarletCommandCatalog {
             example = "sos set +919876543210", example2 = "sos",
             categoryId = 5, keywords = listOf("emergency", "gps", "help"), actionCodes = listOf(44)
         ),
+        CommandEntry(
+            name = "vol", args = "[0..100|+|up|-|down]", aliases = listOf("mute", "unmute", "play", "pause", "next", "prev"), badge = Badge.INSTANT,
+            summary = "Zero-permission media volume & playback control (AudioManager).",
+            example = "vol 50", example2 = "pause",
+            categoryId = 5, keywords = listOf("volume", "music", "media", "audio", "skip"), actionCodes = listOf(54)
+        ),
+        CommandEntry(
+            name = "alarm", args = "<HH:MM> [label]", aliases = listOf("remind"), badge = Badge.INSTANT,
+            summary = "Create Clock alarms (`alarm`) or countdown reminders (`remind 10m tea`).",
+            example = "alarm 07:30 wake", example2 = "remind 15m stretch",
+            categoryId = 5, keywords = listOf("clock", "wake", "reminder", "timer"), actionCodes = listOf(55)
+        ),
 
         // [6] Web & Navigation
         CommandEntry(
@@ -281,10 +299,10 @@ object ScarletCommandCatalog {
 
         // [7] Shell, Scripts & Math
         CommandEntry(
-            name = "=", args = "<expr>", aliases = emptyList(), badge = Badge.SHELL,
-            summary = "Instant inline calculator supporting +, -, *, /, %, and parentheses.",
-            example = "= 240*1.18", example2 = "= (45+15)/4",
-            categoryId = 7, keywords = listOf("calc", "math", "eval", "arithmetic"), actionCodes = listOf(26)
+            name = "=", args = "<expr|pct|base|unit>", aliases = emptyList(), badge = Badge.SHELL,
+            summary = "Inline math, %, hex/bin/oct bases & offline units (km/mi, kg/lb, c/f, gb/mb).",
+            example = "= 18% of 4500", example2 = "= 10 km to mi",
+            categoryId = 7, keywords = listOf("calc", "math", "eval", "hex", "bin", "unit", "percent"), actionCodes = listOf(26)
         ),
         CommandEntry(
             name = "alias", args = "[k=\"v\"]", aliases = listOf("aliases", "unalias"), badge = Badge.SHELL,
@@ -324,9 +342,33 @@ object ScarletCommandCatalog {
         ),
         CommandEntry(
             name = "cmd", args = "ls|cats|cat|add|rm|run|seed", aliases = emptyList(), badge = Badge.SHELL,
-            summary = "Pure Linux recipe engine: add & run `<cat.name>` commands with zero rebuild.",
-            example = "cmd ls comm", example2 = "comm.tg @alice",
-            categoryId = 7, keywords = listOf("recipe", "recipes", "comm", "plugin", "dynamic"), actionCodes = listOf(52)
+            summary = "Pure Linux recipe engine: seed comm|fin|nav|dev|edu|work|util|all.",
+            example = "cmd seed all", example2 = "comm.tg @alice",
+            categoryId = 7, keywords = listOf("recipe", "recipes", "comm", "fin", "nav", "dev", "edu", "work", "util"), actionCodes = listOf(52)
+        ),
+        CommandEntry(
+            name = "tx", args = "[status|setup|<cmd>]", aliases = emptyList(), badge = Badge.SETUP,
+            summary = "Bridge Linux commands directly into Termux via official RUN_COMMAND.",
+            example = "tx status", example2 = "tx ls -la",
+            categoryId = 7, keywords = listOf("termux", "bash", "linux", "pkg", "python"), actionCodes = listOf(53)
+        ),
+        CommandEntry(
+            name = "clip", args = "[list|use|qr|note|clear]", aliases = emptyList(), badge = Badge.INSTANT,
+            summary = "In-RAM clipboard history (max 20, skips sensitive passwords/OTPs).",
+            example = "clip", example2 = "clip qr 1",
+            categoryId = 7, keywords = listOf("clipboard", "copy", "paste", "ram"), actionCodes = listOf(57)
+        ),
+        CommandEntry(
+            name = "files", args = "[ls|open <n>|pick|dl|docs]", aliases = emptyList(), badge = Badge.INSTANT,
+            summary = "Browse Scarlet notes/scripts/recipes or pick any file via SAF.",
+            example = "files", example2 = "files pick",
+            categoryId = 7, keywords = listOf("browse", "downloads", "documents", "saf"), actionCodes = listOf(58)
+        ),
+        CommandEntry(
+            name = "history", args = "[list|rm <n>|clear]", aliases = listOf("hist"), badge = Badge.INSTANT,
+            summary = "Inspect, delete one entry (`history rm 2`), or wipe command history.",
+            example = "history", example2 = "history rm 1",
+            categoryId = 7, keywords = listOf("hist", "commands", "delete", "clean"), actionCodes = listOf(59)
         ),
 
         // [8] UI, Tabs, Themes & Prompt
@@ -337,10 +379,10 @@ object ScarletCommandCatalog {
             categoryId = 8, keywords = listOf("control", "options", "panel"), actionCodes = listOf(22)
         ),
         CommandEntry(
-            name = "tab", args = "new|next|close|list|1..5", aliases = listOf("tabs"), badge = Badge.INSTANT,
-            summary = "Manage up to 5 independent terminal sessions (`[1][2]` micro-strip).",
-            example = "tab new", example2 = "tab next",
-            categoryId = 8, keywords = listOf("session", "sessions", "multi"), actionCodes = listOf(23)
+            name = "tab", args = "new|next|prev|close|clear [n]|list|1..5", aliases = listOf("tabs"), badge = Badge.INSTANT,
+            summary = "Manage up to 5 sessions; `tab clear <n>` wipes only one tab's scrollback.",
+            example = "tab new", example2 = "tab clear 2",
+            categoryId = 8, keywords = listOf("session", "sessions", "multi", "clear", "prev"), actionCodes = listOf(23)
         ),
         CommandEntry(
             name = "theme", args = "<preset>", aliases = emptyList(), badge = Badge.INSTANT,
@@ -391,6 +433,12 @@ object ScarletCommandCatalog {
             summary = "Open visual ASCII dashboard (unlocks, RAM, battery, uptime, notes).",
             example = "stats", example2 = "",
             categoryId = 9, keywords = listOf("dashboard", "metrics", "ram"), actionCodes = listOf(29)
+        ),
+        CommandEntry(
+            name = "usage", args = "[list|setup]", aliases = emptyList(), badge = Badge.SETUP,
+            summary = "Opt-in screen-time tracker (hides all gated apps & games by count).",
+            example = "usage", example2 = "usage setup",
+            categoryId = 9, keywords = listOf("screentime", "digital wellbeing", "time"), actionCodes = listOf(56)
         ),
         CommandEntry(
             name = "diag", args = "", aliases = emptyList(), badge = Badge.INSTANT,

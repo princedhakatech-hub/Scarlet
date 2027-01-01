@@ -28,7 +28,7 @@ namespace scarlet_core
 //  20 = ACTION_DIAG            (run native self-test & diagnostics)
 //  21 = ACTION_TORCH_TOGGLE    (toggle rear flash hardware)
 //  22 = ACTION_CONFIG          (open interactive Scarlet Control Center)
-//  23 = ACTION_TAB             (payload: "new"|"next"|"close"|"list"|"1".."5")
+//  23 = ACTION_TAB             (payload: "new"|"next"|"prev"|"close"|"clear"|"clear <1..5>"|"list"|"1".."5")
 //  24 = ACTION_THEME           (payload: "blood"|"crimson"|"ember"|"sunlight"|"hud"|"list")
 //  25 = ACTION_NOTE            (payload: "list" or filename to open in buffer/editor)
 //  26 = ACTION_CALC            (payload: arithmetic expression after `=`)
@@ -54,10 +54,17 @@ namespace scarlet_core
 //  46 = ACTION_SCAN            (payload: "" | <upi app alias>)
 //  47 = ACTION_REPLY           (payload: "<id> <text>" via official RemoteInput)
 //  48 = ACTION_NORMAL          (gated exit to normal launcher / home picker)
-//  49 = ACTION_GATE            (payload: "list"|"gate <app>"|"gate games on|off"|"allow <app>")
+//  49 = ACTION_GATE            (payload: "list"|"gate <app>"|"gate games on|off"|"gate cat <cat> on|off"|"allow <app>")
 //  50 = ACTION_PROMPT          (payload: "status"|"reset"|<utf8 symbol/emoji>)
 //  51 = ACTION_COMMANDS        (payload: "" | <1..9|category|all|cmd>)
 //  52 = ACTION_CMD             (payload: "--help"|"ls"|"cats"|"cat <id>"|"add ..."|"rm <id>"|"run ..."|"seed comm"|"exec:<full>")
+//  53 = ACTION_TERMUX          (payload: "status"|"setup"|<linux cmd>)
+//  54 = ACTION_MEDIA           (payload: "vol <arg>"|"mute"|"unmute"|"play"|"pause"|"next"|"prev")
+//  55 = ACTION_ALARM           (payload: "alarm <HH:MM> [label]"|"remind <Nm|Ns|HH:MM> [label]")
+//  56 = ACTION_USAGE           (payload: "list"|"setup")
+//  57 = ACTION_CLIP            (payload: "list"|"use <n>"|"qr <n>"|"note <n>"|"clear")
+//  58 = ACTION_FILES           (payload: "ls"|"open <n>"|"pick"|"dl"|"docs")
+//  59 = ACTION_HISTORY         (payload: "list"|"rm <n>"|"clear")
 
 const MAX_INPUT_BYTES: u64 = 256u64
 const MAX_PROGRESS_IDX: u64 = 0x7FFF_FFFFu64
@@ -186,7 +193,7 @@ fn pack_prefixed(action: u64, prefix: [u8], src: [u8], mut out: [u8]) -> u64 {
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.17", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.18", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
@@ -335,17 +342,50 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         if eq_bytes_ci(tok1, "allow") {
             return pack(8u64, "usage: allow <app>", mut out)
         }
-        if eq_bytes_ci(tok1, "cmd") {
-        return pack(52u64, rest1, mut out)
-    }
-    if is_recipe_dot_cmd(tok1) {
-        return pack_prefixed(52u64, "exec:", cmd, mut out)
-    }
-    if eq_bytes_ci(tok1, "commands") || eq_bytes_ci(tok1, "cmds") || eq_bytes_ci(tok1, "man") || eq_bytes_ci(tok1, "help") {
-        return pack(51u64, rest1, mut out)
-    }
-    if eq_bytes_ci(tok1, "prompt") {
+        if eq_bytes_ci(tok1, "prompt") {
             return pack(50u64, "status", mut out)
+        }
+        if eq_bytes_ci(tok1, "tx") {
+            return pack(53u64, "status", mut out)
+        }
+        if eq_bytes_ci(tok1, "vol") {
+            return pack(54u64, "vol status", mut out)
+        }
+        if eq_bytes_ci(tok1, "mute") {
+            return pack(54u64, "mute", mut out)
+        }
+        if eq_bytes_ci(tok1, "unmute") {
+            return pack(54u64, "unmute", mut out)
+        }
+        if eq_bytes_ci(tok1, "play") {
+            return pack(54u64, "play", mut out)
+        }
+        if eq_bytes_ci(tok1, "pause") {
+            return pack(54u64, "pause", mut out)
+        }
+        if eq_bytes_ci(tok1, "next") {
+            return pack(54u64, "next", mut out)
+        }
+        if eq_bytes_ci(tok1, "prev") {
+            return pack(54u64, "prev", mut out)
+        }
+        if eq_bytes_ci(tok1, "alarm") {
+            return pack(8u64, "usage: alarm <HH:MM> [label]", mut out)
+        }
+        if eq_bytes_ci(tok1, "remind") {
+            return pack(8u64, "usage: remind <Nm|Ns|HH:MM> [label]", mut out)
+        }
+        if eq_bytes_ci(tok1, "usage") {
+            return pack(56u64, "list", mut out)
+        }
+        if eq_bytes_ci(tok1, "clip") {
+            return pack(57u64, "list", mut out)
+        }
+        if eq_bytes_ci(tok1, "files") {
+            return pack(58u64, "ls", mut out)
+        }
+        if eq_bytes_ci(tok1, "history") || eq_bytes_ci(tok1, "hist") {
+            return pack(59u64, "list", mut out)
         }
         if eq_bytes_ci(tok1, "voice") || eq_bytes_ci(tok1, "mic") {
             return pack(42u64, "", mut out)
@@ -443,14 +483,22 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         if rest2.len() == 0u64 {
             if eq_bytes_ci(tok2, "new") { return pack(23u64, "new", mut out) }
             if eq_bytes_ci(tok2, "next") { return pack(23u64, "next", mut out) }
+            if eq_bytes_ci(tok2, "prev") { return pack(23u64, "prev", mut out) }
             if eq_bytes_ci(tok2, "close") { return pack(23u64, "close", mut out) }
+            if eq_bytes_ci(tok2, "clear") { return pack(23u64, "clear", mut out) }
             if eq_bytes_ci(tok2, "list") { return pack(23u64, "list", mut out) }
             let tn = parse_digits_u64(tok2)
             if tn >= 1u64 && tn <= 5u64 {
                 return pack(23u64, tok2, mut out)
             }
         }
-        return pack(8u64, "usage: tab new|next|close|list|<1..5>", mut out)
+        if eq_bytes_ci(tok2, "clear") && rest2.len() > 0u64 {
+            let cn = parse_digits_u64(rest2)
+            if cn >= 1u64 && cn <= 5u64 {
+                return pack_prefixed(23u64, "clear ", rest2, mut out)
+            }
+        }
+        return pack(8u64, "usage: tab new|next|prev|close|clear [1..5]|list|<1..5>", mut out)
     }
     if eq_bytes_ci(tok1, "theme") {
         if rest2.len() == 0u64 {
@@ -537,6 +585,30 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
             return pack(50u64, "reset", mut out)
         }
         return pack(50u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "tx") {
+        return pack(53u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "vol") {
+        return pack_prefixed(54u64, "vol ", rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "alarm") {
+        return pack_prefixed(55u64, "alarm ", rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "remind") {
+        return pack_prefixed(55u64, "remind ", rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "usage") {
+        return pack(56u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "clip") {
+        return pack(57u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "files") {
+        return pack(58u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "history") || eq_bytes_ci(tok1, "hist") {
+        return pack(59u64, rest1, mut out)
     }
     if eq_bytes_ci(tok1, "script") {
         return pack(36u64, rest1, mut out)
@@ -946,6 +1018,43 @@ test "open preserves payload casing and locklen validates bounds" {
     assert eq_bytes_exact(out[0u64..(ct_mt & 0xFFFF_FFFFu64)], "exec:comm.meet")
     assert (scarlet_route("kb sound mech", mut out) >> 32u64) == 15u64
     assert (scarlet_route("kb popup off", mut out) >> 32u64) == 15u64
+    assert (scarlet_route("tx", mut out) >> 32u64) == 53u64
+    assert (scarlet_route("tx status", mut out) >> 32u64) == 53u64
+    assert (scarlet_route("tx setup", mut out) >> 32u64) == 53u64
+    assert (scarlet_route("tx ls -la", mut out) >> 32u64) == 53u64
+    assert (scarlet_route("vol", mut out) >> 32u64) == 54u64
+    assert (scarlet_route("vol 70", mut out) >> 32u64) == 54u64
+    assert (scarlet_route("mute", mut out) >> 32u64) == 54u64
+    assert (scarlet_route("unmute", mut out) >> 32u64) == 54u64
+    assert (scarlet_route("play", mut out) >> 32u64) == 54u64
+    assert (scarlet_route("pause", mut out) >> 32u64) == 54u64
+    assert (scarlet_route("next", mut out) >> 32u64) == 54u64
+    assert (scarlet_route("prev", mut out) >> 32u64) == 54u64
+    assert (scarlet_route("alarm 07:30 wake", mut out) >> 32u64) == 55u64
+    assert (scarlet_route("remind 10m tea", mut out) >> 32u64) == 55u64
+    assert (scarlet_route("usage", mut out) >> 32u64) == 56u64
+    assert (scarlet_route("usage setup", mut out) >> 32u64) == 56u64
+    assert (scarlet_route("clip", mut out) >> 32u64) == 57u64
+    assert (scarlet_route("clip use 1", mut out) >> 32u64) == 57u64
+    assert (scarlet_route("clip clear", mut out) >> 32u64) == 57u64
+    assert (scarlet_route("files", mut out) >> 32u64) == 58u64
+    assert (scarlet_route("files open 1", mut out) >> 32u64) == 58u64
+    assert (scarlet_route("files pick", mut out) >> 32u64) == 58u64
+    assert (scarlet_route("history", mut out) >> 32u64) == 59u64
+    assert (scarlet_route("hist", mut out) >> 32u64) == 59u64
+    assert (scarlet_route("history rm 2", mut out) >> 32u64) == 59u64
+    assert (scarlet_route("history clear", mut out) >> 32u64) == 59u64
+    let tb_prev = scarlet_route("tab prev", mut out)
+    assert (tb_prev >> 32u64) == 23u64
+    assert eq_bytes_exact(out[0u64..(tb_prev & 0xFFFF_FFFFu64)], "prev")
+    let tb_clr = scarlet_route("tab clear", mut out)
+    assert (tb_clr >> 32u64) == 23u64
+    assert eq_bytes_exact(out[0u64..(tb_clr & 0xFFFF_FFFFu64)], "clear")
+    let tb_clr2 = scarlet_route("tab clear 2", mut out)
+    assert (tb_clr2 >> 32u64) == 23u64
+    assert eq_bytes_exact(out[0u64..(tb_clr2 & 0xFFFF_FFFFu64)], "clear 2")
+    assert (scarlet_route("gate cat social on", mut out) >> 32u64) == 49u64
+    assert (scarlet_route("gate cat social off", mut out) >> 32u64) == 49u64
 }
 
 test "blood synth click generates valid 16-bit PCM" {

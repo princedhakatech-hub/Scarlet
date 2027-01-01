@@ -60,6 +60,95 @@ class ScarletRecipes(private val context: Context) {
                 "offline mesh chat (Briar) — rebind with cmd add", "comm.mesh", builtin = true)
         )
 
+        fun starterFinPack(): List<Recipe> = listOf(
+            Recipe("fin.pay", "fin", "pay", "macro", "pay {rest}", "HEADLESS",
+                "launch UPI chooser or default UPI app", "fin.pay chai@okaxis 20", builtin = true),
+            Recipe("fin.scan", "fin", "scan", "macro", "scan {rest}", "HEADLESS",
+                "open UPI QR scanner shortcut", "fin.scan phonepe", builtin = true),
+            Recipe("fin.gpay", "fin", "gpay", "macro", "gpay", "APP",
+                "launch Google Pay directly", "fin.gpay", builtin = true),
+            Recipe("fin.phonepe", "fin", "phonepe", "macro", "phonepe", "APP",
+                "launch PhonePe directly", "fin.phonepe", builtin = true),
+            Recipe("fin.gst", "fin", "gst", "macro", "= {1} + 18%", "HEADLESS",
+                "add 18% GST inline", "fin.gst 1000", builtin = true),
+            Recipe("fin.split", "fin", "split", "macro", "= {1} / {2}", "HEADLESS",
+                "split a bill evenly across people", "fin.split 1200 4", builtin = true)
+        )
+
+        fun starterNavPack(): List<Recipe> = listOf(
+            Recipe("nav.map", "nav", "map", "macro", "map {rest}", "LINK",
+                "search a place in Google Maps", "nav.map jaipur junction", builtin = true),
+            Recipe("nav.go", "nav", "go", "uri", "google.navigation:q={rest}", "LINK",
+                "start turn-by-turn navigation directly", "nav.go airport", builtin = true),
+            Recipe("nav.geo", "nav", "geo", "uri", "geo:0,0?q={rest}", "LINK",
+                "open generic geo map pin query", "nav.geo pharmacy", builtin = true),
+            Recipe("nav.cab", "nav", "cab", "app", "com.ubercab", "APP",
+                "launch Uber ride booking", "nav.cab", builtin = true)
+        )
+
+        fun starterDevPack(): List<Recipe> = listOf(
+            Recipe("dev.tx", "dev", "tx", "macro", "tx {rest}", "HEADLESS",
+                "run command inside Termux bridge", "dev.tx ls -la", builtin = true),
+            Recipe("dev.gh", "dev", "gh", "uri", "https://github.com/{1}", "LINK",
+                "open GitHub repo or user profile", "dev.gh princedhakatech-hub/Scarlet", builtin = true),
+            Recipe("dev.docs", "dev", "docs", "uri", "https://developer.android.com/s?q={rest}", "LINK",
+                "search Android developer documentation", "dev.docs AlarmClock", builtin = true),
+            Recipe("dev.hex", "dev", "hex", "macro", "= {1} to hex", "HEADLESS",
+                "convert decimal integer to hex", "dev.hex 255", builtin = true),
+            Recipe("dev.bin", "dev", "bin", "macro", "= {1} to bin", "HEADLESS",
+                "convert decimal integer to binary", "dev.bin 42", builtin = true)
+        )
+
+        fun starterEduPack(): List<Recipe> = listOf(
+            Recipe("edu.wiki", "edu", "wiki", "uri", "https://en.wikipedia.org/wiki/Special:Search?search={rest}", "LINK",
+                "search Wikipedia directly (zero distraction)", "edu.wiki recursion", builtin = true),
+            Recipe("edu.arxiv", "edu", "arxiv", "uri", "https://arxiv.org/search/?query={rest}&searchtype=all", "LINK",
+                "search arXiv research papers", "edu.arxiv transformers", builtin = true),
+            Recipe("edu.def", "edu", "def", "macro", "g define {rest}", "LINK",
+                "quick dictionary lookup via Google", "edu.def entropy", builtin = true),
+            Recipe("edu.pomo", "edu", "pomo", "macro", "timer 25 && hud FOCUS", "HEADLESS",
+                "start 25-minute Pomodoro timer + HUD", "edu.pomo", builtin = true)
+        )
+
+        fun starterWorkPack(): List<Recipe> = listOf(
+            Recipe("work.cal", "work", "cal", "app", "com.google.android.calendar", "APP",
+                "open Google Calendar", "work.cal", builtin = true),
+            Recipe("work.mail", "work", "mail", "app", "com.google.android.gm", "APP",
+                "open Gmail inbox", "work.mail", builtin = true),
+            Recipe("work.drive", "work", "drive", "app", "com.google.android.apps.docs", "APP",
+                "open Google Drive", "work.drive", builtin = true),
+            Recipe("work.standup", "work", "standup", "macro", "note standup.txt", "HEADLESS",
+                "open daily standup note buffer", "work.standup", builtin = true)
+        )
+
+        fun starterUtilPack(): List<Recipe> = listOf(
+            Recipe("util.usage", "util", "usage", "macro", "usage", "HEADLESS",
+                "show today's screen-time summary", "util.usage", builtin = true),
+            Recipe("util.clip", "util", "clip", "macro", "clip", "HEADLESS",
+                "view in-RAM clipboard history", "util.clip", builtin = true),
+            Recipe("util.files", "util", "files", "macro", "files", "HEADLESS",
+                "browse internal notes, scripts & recipes", "util.files", builtin = true),
+            Recipe("util.torch", "util", "torch", "macro", "torch", "HEADLESS",
+                "toggle rear flashlight hardware", "util.torch", builtin = true),
+            Recipe("util.stats", "util", "stats", "macro", "stats", "HEADLESS",
+                "open Scarlet metrics dashboard", "util.stats", builtin = true)
+        )
+
+        val PACK_NAMES = listOf("comm", "fin", "nav", "dev", "edu", "work", "util")
+
+        fun packRecipes(pack: String): List<Recipe> = when (pack.lowercase(Locale.ROOT)) {
+            "comm" -> starterCommPack()
+            "fin" -> starterFinPack()
+            "nav" -> starterNavPack()
+            "dev" -> starterDevPack()
+            "edu" -> starterEduPack()
+            "work" -> starterWorkPack()
+            "util" -> starterUtilPack()
+            "all" -> starterCommPack() + starterFinPack() + starterNavPack() +
+                starterDevPack() + starterEduPack() + starterWorkPack() + starterUtilPack()
+            else -> emptyList()
+        }
+
         fun isValidId(raw: String): Boolean = ID_REGEX.matches(raw.trim().lowercase(Locale.ROOT))
 
         fun substituteTemplate(template: String, args: List<String>, uriEncode: Boolean): String {
@@ -175,10 +264,14 @@ class ScarletRecipes(private val context: Context) {
         prefs.recipesSeededV1 = true
     }
 
-    fun seedCommPack(): Int {
+    fun seedCommPack(): Int = seedPack("comm")
+
+    fun seedPack(pack: String): Int {
+        val items = packRecipes(pack)
+        if (items.isEmpty()) return -1
         var added = 0
-        for (r in starterCommPack()) {
-            if (r.id !in cache) {
+        for (r in items) {
+            if (r.id !in cache && cache.size < MAX_RECIPES) {
                 cache[r.id] = r
                 added++
             }

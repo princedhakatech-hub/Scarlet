@@ -404,4 +404,16 @@ class ScarletPrefs(context: Context) {
         for (s in trimmed) arr.put(s)
         prefs.edit().putString(KEY_HISTORY_JSON, arr.toString()).apply()
     }
+
+    fun removeHistoryAt(index: Int): String? {
+        val current = loadHistory()
+        if (index !in current.indices) return null
+        val removed = current.removeAt(index)
+        saveHistory(current)
+        return removed
+    }
+
+    fun clearHistory() {
+        prefs.edit().remove(KEY_HISTORY_JSON).remove(KEY_HISTORY).apply()
+    }
 }

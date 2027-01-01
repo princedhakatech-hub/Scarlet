@@ -65,6 +65,13 @@ object ScarletNative {
     const val ACTION_PROMPT = 50
     const val ACTION_COMMANDS = 51
     const val ACTION_CMD = 52
+    const val ACTION_TERMUX = 53
+    const val ACTION_MEDIA = 54
+    const val ACTION_ALARM = 55
+    const val ACTION_USAGE = 56
+    const val ACTION_CLIP = 57
+    const val ACTION_FILES = 58
+    const val ACTION_HISTORY = 59
 
     private const val TRAP_SENTINEL = -1L
     private const val MAX_CONSECUTIVE_TRAPS = 3
@@ -318,6 +325,15 @@ object ScarletNative {
                 "kb" -> RouteResult(ACTION_UNKNOWN, "usage: kb shell|code|sound <preset>|popup on|off|status", false)
                 "locklen" -> RouteResult(ACTION_UNKNOWN, "usage: locklen <12..64>", false)
                 "cmd" -> RouteResult(ACTION_CMD, "--help", false)
+                "tx" -> RouteResult(ACTION_TERMUX, "status", false)
+                "vol" -> RouteResult(ACTION_MEDIA, "vol status", false)
+                "mute", "unmute", "play", "pause", "next", "prev" -> RouteResult(ACTION_MEDIA, t1, false)
+                "alarm" -> RouteResult(ACTION_UNKNOWN, "usage: alarm <HH:MM> [label]", false)
+                "remind" -> RouteResult(ACTION_UNKNOWN, "usage: remind <Nm|Ns|HH:MM> [label]", false)
+                "usage" -> RouteResult(ACTION_USAGE, "list", false)
+                "clip" -> RouteResult(ACTION_CLIP, "list", false)
+                "files" -> RouteResult(ACTION_FILES, "ls", false)
+                "history", "hist" -> RouteResult(ACTION_HISTORY, "list", false)
                 else -> if (isRecipeDotCmd(t1)) RouteResult(ACTION_CMD, "exec:$trimmed", false)
                 else RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)
             }
@@ -326,9 +342,13 @@ object ScarletNative {
         return when (t1) {
             "open" -> RouteResult(ACTION_OPEN_APP, rest1, false)
             "info" -> RouteResult(ACTION_APP_INFO, rest1, false)
-            "tab" -> if (parts.size == 2 && t2 in setOf("new", "next", "close", "list", "1", "2", "3", "4", "5")) {
-                RouteResult(ACTION_TAB, t2, false)
-            } else RouteResult(ACTION_UNKNOWN, "usage: tab new|next|close|list|<1..5>", false)
+            "tab" -> when {
+                parts.size == 2 && t2 in setOf("new", "next", "prev", "close", "clear", "list", "1", "2", "3", "4", "5") ->
+                    RouteResult(ACTION_TAB, t2, false)
+                parts.size == 3 && t2 == "clear" && rest2.toIntOrNull() in 1..5 ->
+                    RouteResult(ACTION_TAB, "clear $rest2", false)
+                else -> RouteResult(ACTION_UNKNOWN, "usage: tab new|next|prev|close|clear [1..5]|list|<1..5>", false)
+            }
             "theme" -> if (parts.size == 2 && t2 in setOf("blood", "crimson", "ember", "sunlight", "hud", "list")) {
                 RouteResult(ACTION_THEME, t2, false)
             } else RouteResult(ACTION_UNKNOWN, "usage: theme blood|crimson|ember|sunlight|hud", false)
@@ -353,6 +373,14 @@ object ScarletNative {
             "allow" -> RouteResult(ACTION_GATE, trimmed, false)
             "commands", "cmds", "man", "help" -> RouteResult(ACTION_COMMANDS, rest1, false)
             "cmd" -> RouteResult(ACTION_CMD, rest1, false)
+            "tx" -> RouteResult(ACTION_TERMUX, rest1, false)
+            "vol" -> RouteResult(ACTION_MEDIA, "vol $rest1", false)
+            "alarm" -> RouteResult(ACTION_ALARM, "alarm $rest1", false)
+            "remind" -> RouteResult(ACTION_ALARM, "remind $rest1", false)
+            "usage" -> RouteResult(ACTION_USAGE, rest1, false)
+            "clip" -> RouteResult(ACTION_CLIP, rest1, false)
+            "files" -> RouteResult(ACTION_FILES, rest1, false)
+            "history", "hist" -> RouteResult(ACTION_HISTORY, rest1, false)
             "prompt" -> if (parts.size == 2 && t2 == "reset") RouteResult(ACTION_PROMPT, "reset", false)
             else RouteResult(ACTION_PROMPT, rest1, false)
             "script" -> RouteResult(ACTION_SCRIPT, rest1, false)

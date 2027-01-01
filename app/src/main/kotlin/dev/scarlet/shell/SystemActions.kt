@@ -156,6 +156,236 @@ class SystemActions(private val context: Context) {
         return (ai.flags and ApplicationInfo.FLAG_IS_GAME) != 0
     }
 
+    fun isSocialPackage(pkg: String): Boolean {
+        if (pkg in SOCIAL_PACKAGES) return true
+        return try {
+            pm.getApplicationInfo(pkg, 0).category == ApplicationInfo.CATEGORY_SOCIAL
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun isEntertainmentPackage(pkg: String): Boolean {
+        if (pkg in ENTERTAINMENT_PACKAGES) return true
+        return try {
+            val cat = pm.getApplicationInfo(pkg, 0).category
+            cat == ApplicationInfo.CATEGORY_VIDEO || cat == ApplicationInfo.CATEGORY_AUDIO
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun installedPackagesForCategory(cat: String): Set<String> {
+        if (appsCache.isEmpty()) refreshApps()
+        val key = cat.trim().lowercase(Locale.ROOT)
+        return appsCache.map { it.packageName }.filter { pkg ->
+            when (key) {
+                "social" -> isSocialPackage(pkg)
+                "entertainment", "video", "ott" -> isEntertainmentPackage(pkg)
+                "games", "game" -> isGamePackage(pkg)
+                "all" -> isSocialPackage(pkg) || isEntertainmentPackage(pkg) || isGamePackage(pkg)
+                else -> false
+            }
+        }.toSet()
+    }
+
+    // ---- Feature 1: Termux Bridge (`tx`) ----
+    fun isTermuxInstalled(): Boolean = try {
+        pm.getPackageInfo(TERMUX_PKG, 0) != null
+    } catch (_: Throwable) {
+        false
+    }
+
+    fun termuxSetupGuide(): String = buildString {
+        appendLine("termux bridge setup (2 steps):")
+        appendLine("  1. In Termux, enable external apps:")
+        appendLine("     mkdir -p ~/.termux && echo 'allow-external-apps = true' >> ~/.termux/termux.properties")
+        appendLine("     termux-reload-settings")
+        append("  2. Android App Info -> Scarlet -> Permissions -> Additional -> allow 'Run commands in Termux'")
+    }
+
+    fun runTermuxCommand(cmd: String): Pair<Boolean, String> {
+        if (!isTermuxInstalled()) {
+            return false to "[err] Termux ($TERMUX_PKG) not installed — run `tx setup`"
+        }
+        val clean = cmd.trim()
+        if (clean.isEmpty()) return false to "[err] usage: tx <linux command>"
+        return try {
+            val intent = Intent(TERMUX_RUN_ACTION).apply {
+                setClassName(TERMUX_PKG, "com.termux.app.RunCommandService")
+                putExtra("com.termux.RUN_COMMAND_PATH", TERMUX_BASH_PATH)
+                putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", clean))
+                putExtra("com.termux.RUN_COMMAND_BACKGROUND", false)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+            true to "sent to Termux: ${clean.take(60)}"
+        } catch (se: SecurityException) {
+            false to "[err] Termux RUN_COMMAND denied — run `tx setup`"
+        } catch (t: Throwable) {
+            false to "[err] Termux bridge failed: ${t.message ?: t.javaClass.simpleName}"
+        }
+    }
+
+    // ---- Feature 3: Media & Volume CLI ----
+    fun handleMediaCommand(rawArg: String): String {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return "[err] audio service unavailable"
+        val parts = rawArg.trim().split(Regex("\\s+"), limit = 2)
+        val cmd = parts.getOrNull(0)?.lowercase(Locale.ROOT).orEmpty()
+        val valArg = parts.getOrNull(1)?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        fun curPct(): Int = ((am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100.0) / maxVol).toInt().coerceIn(0, 100)
+        fun dispatchMedia(keyCode: Int, label: String): String = try {
+            val now = SystemClock.uptimeMillis()
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, keyCode, 0))
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_UP, keyCode, 0))
+            "[ok] media: $label"
+        } catch (_: Throwable) {
+            "[err] media dispatch unavailable"
+        }
+        return when (cmd) {
+            "vol" -> when {
+                valArg.isEmpty() || valArg == "status" -> "volume: ${curPct()}%  (usage: vol 0..100 | + | - | up | down)"
+                valArg == "+" || valArg == "up" -> {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                    "[ok] volume: ${curPct()}%"
+                }
+                valArg == "-" || valArg == "down" -> {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                    "[ok] volume: ${curPct()}%"
+                }
+                else -> {
+                    val pct = valArg.removeSuffix("%").toIntOrNull()
+                    if (pct == null || pct !in 0..100) {
+                        "[err] usage: vol [0..100 | + | - | up | down]"
+                    } else {
+                        val target = kotlin.math.round(maxVol * (pct / 100.0)).toInt().coerceIn(0, maxVol)
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+                        "[ok] volume: ${curPct()}%"
+                    }
+                }
+            }
+            "mute" -> {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
+                "[ok] media muted"
+            }
+            "unmute" -> {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
+                "[ok] media unmuted (${curPct()}%)"
+            }
+            "play", "pause" -> dispatchMedia(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, cmd)
+            "next" -> dispatchMedia(android.view.KeyEvent.KEYCODE_MEDIA_NEXT, "next")
+            "prev" -> dispatchMedia(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS, "prev")
+            else -> "[err] usage: vol [0..100|+|up|-|down] | mute | unmute | play | pause | next | prev"
+        }
+    }
+
+    // ---- Feature 4: System Clock Alarms & Timers ----
+    fun setAlarm(hour: Int, minute: Int, label: String): Pair<Boolean, String> {
+        if (hour !in 0..23 || minute !in 0..59) return false to "[err] invalid time (use 24h HH:MM)"
+        val intent = Intent(android.provider.AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(android.provider.AlarmClock.EXTRA_HOUR, hour)
+            putExtra(android.provider.AlarmClock.EXTRA_MINUTES, minute)
+            if (label.isNotBlank()) putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label.take(60))
+            putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
+        }
+        val ok = tryStart(intent)
+        val hhmm = String.format(Locale.US, "%02d:%02d", hour, minute)
+        return if (ok) true to "[ok] alarm $hhmm${if (label.isNotBlank()) " — $label" else ""}"
+        else false to "[err] no Clock app handles alarms"
+    }
+
+    fun setTimer(seconds: Int, label: String): Pair<Boolean, String> {
+        if (seconds !in 1..86400) return false to "[err] timer must be 1..86400 seconds"
+        val intent = Intent(android.provider.AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(android.provider.AlarmClock.EXTRA_LENGTH, seconds)
+            if (label.isNotBlank()) putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label.take(60))
+            putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
+        }
+        val ok = tryStart(intent)
+        val dur = if (seconds % 60 == 0 && seconds >= 60) "${seconds / 60}m" else "${seconds}s"
+        return if (ok) true to "[ok] reminder timer $dur${if (label.isNotBlank()) " — $label" else ""}"
+        else false to "[err] no Clock app handles timers"
+    }
+
+    // ---- Feature 5: Opt-In Screen-Time Tracker (`usage`) ----
+    fun hasUsageAccess(): Boolean = try {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? android.app.AppOpsManager ?: return false
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(
+                android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(
+                android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        }
+        mode == android.app.AppOpsManager.MODE_ALLOWED
+    } catch (_: Throwable) {
+        false
+    }
+
+    fun openUsageAccessSettings(): Boolean = tryStart(
+        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+        Intent(Settings.ACTION_SETTINGS)
+    )
+
+    fun formatUsageStats(gatedSet: Set<String>, autoGateGames: Boolean): String {
+        if (!hasUsageAccess()) {
+            return "[warn] Usage Access not enabled — run `usage setup`"
+        }
+        return try {
+            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? android.app.usage.UsageStatsManager
+                ?: return "[err] usage service unavailable"
+            val cal = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            val start = cal.timeInMillis
+            val end = System.currentTimeMillis()
+            val stats = usm.queryUsageStats(android.app.usage.UsageStatsManager.INTERVAL_DAILY, start, end)
+                .orEmpty()
+                .filter { it.totalTimeInForeground >= 30_000L && it.packageName != context.packageName }
+                .groupBy { it.packageName }
+                .mapValues { (_, list) -> list.sumOf { it.totalTimeInForeground } }
+            val hidden = stats.keys.count { isEffectivelyGated(it, gatedSet, autoGateGames) }
+            val visible = stats.entries
+                .filter { !isEffectivelyGated(it.key, gatedSet, autoGateGames) }
+                .sortedByDescending { it.value }
+                .take(12)
+            val hiddenNote = if (hidden > 0) "\n  (+$hidden gated apps hidden)" else ""
+            if (visible.isEmpty()) {
+                return "usage today: no visible app activity >30s$hiddenNote"
+            }
+            val maxMs = visible.first().value.coerceAtLeast(1L)
+            val sb = StringBuilder("screen time today (top ${visible.size}):\n")
+            for ((pkg, ms) in visible) {
+                val mins = (ms / 60_000L).toInt()
+                val h = mins / 60
+                val m = mins % 60
+                val tLabel = if (h > 0) "${h}h ${m}m" else "${m}m"
+                val barLen = ((ms * 10L) / maxMs).toInt().coerceIn(1, 10)
+                val bar = "█".repeat(barLen) + "░".repeat(10 - barLen)
+                val label = appLabelForPackage(pkg).lowercase(Locale.ROOT).take(16).padEnd(16)
+                sb.append("  $label $bar ${tLabel.padStart(6)}\n")
+            }
+            sb.toString().trimEnd() + hiddenNote
+        } catch (t: Throwable) {
+            "[err] usage query failed: ${t.message ?: t.javaClass.simpleName}"
+        }
+    }
+
     fun isEffectivelyGated(pkg: String, gatedSet: Set<String>, autoGateGames: Boolean): Boolean =
         pkg in gatedSet || (autoGateGames && isGamePackage(pkg))
 
@@ -213,6 +443,37 @@ class SystemActions(private val context: Context) {
             "bharatpe" to "com.bharatpe.app",
             "bhim" to "in.org.npci.upiapp"
         )
+        val SOCIAL_PACKAGES: Set<String> = setOf(
+            "com.instagram.android",
+            "com.twitter.android",
+            "com.facebook.katana",
+            "com.facebook.lite",
+            "com.reddit.frontpage",
+            "com.snapchat.android",
+            "com.zhiliaoapp.musically",
+            "com.ss.android.ugc.trill",
+            "in.mohalla.video",
+            "com.eterno.shortvideos",
+            "in.mohalla.sharechat",
+            "com.instagram.barcelona",
+            "com.pinterest"
+        )
+        val ENTERTAINMENT_PACKAGES: Set<String> = setOf(
+            "com.google.android.youtube",
+            "com.netflix.mediaclient",
+            "com.amazon.avod.thirdpartyclient",
+            "in.startv.hotstar",
+            "com.jio.media.ondemand",
+            "tv.twitch.android.app",
+            "com.mxtech.videoplayer.ad",
+            "com.mxtech.videoplayer.pro",
+            "com.sonyliv",
+            "com.graymatrix.did",
+            "com.spotify.music"
+        )
+        const val TERMUX_PKG = "com.termux"
+        const val TERMUX_RUN_ACTION = "com.termux.RUN_COMMAND"
+        const val TERMUX_BASH_PATH = "/data/data/com.termux/files/usr/bin/bash"
         private val UPI_ID_REGEX = Regex("^[A-Za-z0-9._-]{2,256}@[A-Za-z]{2,64}$")
         private val UPI_AMOUNT_REGEX = Regex("^\\d+(\\.\\d{1,2})?$")
     }

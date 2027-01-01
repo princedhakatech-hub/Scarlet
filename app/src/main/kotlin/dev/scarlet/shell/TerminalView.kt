@@ -34,8 +34,9 @@ class TerminalView(
     private val onExtraCompletions: () -> List<String> = { emptyList() },
     private val onResetInteraction: () -> Unit = {},
     private val onOpenDrawer: () -> Unit = {},
-    private val onSessionShortcut: (String) -> Unit = {}, // "new", "next", "close"
-    private val onScrollbackCleared: () -> Unit = {}
+    private val onSessionShortcut: (String) -> Unit = {}, // "new", "next", "prev", "close"
+    private val onScrollbackCleared: () -> Unit = {},
+    private val onPinchFontStep: (Int) -> Unit = {}
 ) : LinearLayout(context) {
 
     enum class SpanRole {
@@ -89,16 +90,68 @@ class TerminalView(
     private var currentTime = "00:00"
     private var edgeStartX = -1f
     private var edgeTriggered = false
+    private var swipeStartX = -1f
+    private var swipeStartY = -1f
+    private var swipeMultiTouch = false
+    private var pinchAccum = 1f
+    private var isPinching = false
+
+    private val scaleDetector = android.view.ScaleGestureDetector(
+        context,
+        object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: android.view.ScaleGestureDetector): Boolean {
+                isPinching = true
+                pinchAccum = 1f
+                return true
+            }
+
+            override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
+                pinchAccum *= detector.scaleFactor
+                if (pinchAccum >= 1.18f) {
+                    pinchAccum = 1f
+                    onPinchFontStep(1)
+                } else if (pinchAccum <= 0.84f) {
+                    pinchAccum = 1f
+                    onPinchFontStep(-1)
+                }
+                return true
+            }
+
+            override fun onScaleEnd(detector: android.view.ScaleGestureDetector) {
+                isPinching = false
+                pinchAccum = 1f
+            }
+        }
+    )
+
+    private val tapDetector = android.view.GestureDetector(
+        context,
+        object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                toggleKeyboard()
+                return true
+            }
+        }
+    )
 
     private val tabBuiltins = listOf(
         "camera", "cam", "dialer", "phone", "open ", "info ", "apps", "ls apps",
         "torch", "torch on", "torch off", "flash on", "flash off",
-        "config", "tab new", "tab next", "tab close", "tab list",
+        "config", "tab new", "tab next", "tab prev", "tab close", "tab clear", "tab clear ", "tab list",
         "theme blood", "theme crimson", "theme ember", "theme sunlight", "theme hud",
         "note", "notes", "code ", "hud ", "hud clear", "timer ",
         "drawer", "setup", "stats", "diag",
         "sysinfo", "si", "lock", "locklen ", "relock ",
-        "clear", "cls", "help", "commands", "cmds", "man ", "cmd", "cmd ls", "cmd cats", "cmd cat ", "cmd add ", "cmd rm ", "cmd run ", "cmd seed comm", "cmd --help", "wifi", "bt", "bluetooth", "data",
+        "clear", "cls", "help", "commands", "cmds", "man ", "cmd", "cmd ls", "cmd cats", "cmd cat ", "cmd add ", "cmd rm ", "cmd run ",
+        "cmd seed comm", "cmd seed fin", "cmd seed nav", "cmd seed dev", "cmd seed edu", "cmd seed work", "cmd seed util", "cmd seed all", "cmd --help",
+        "tx ", "tx status", "tx setup",
+        "vol ", "vol up", "vol down", "mute", "unmute", "play", "pause", "next", "prev",
+        "alarm ", "remind ",
+        "usage", "usage list", "usage setup",
+        "clip", "clip list", "clip use ", "clip qr ", "clip note ", "clip clear",
+        "files", "files ls", "files open ", "files pick", "files dl", "files docs",
+        "history", "hist", "history list", "history rm ", "history clear",
+        "wifi", "bt", "bluetooth", "data",
         "dnd", "display", "sound", "kb code", "kb shell", "kb sound ", "kb popup ", "kb status", "ime setup",
         "settings", "settings home", "exit-launcher",
         "update", "update -y", "update now", "update check", "update check --fresh",
@@ -108,7 +161,9 @@ class TerminalView(
         "call ", "contact ", "sms ", "wa ", "notif", "notif setup", "notif clear",
         "msgs", "reply ", "pay", "pay list", "pay status", "pay set ", "gpay", "phonepe", "bharatpe", "paytm", "bhim",
         "scan", "scan gpay", "scan phonepe", "scan paytm", "scan bhim", "scan bharatpe", "qr scan",
-        "normal", "home", "gate ", "gate games on", "gate games off", "allow ", "gates",
+        "normal", "home", "gate ", "gate games on", "gate games off",
+        "gate cat social on", "gate cat social off", "gate cat entertainment on", "gate cat entertainment off", "gate cat games on", "gate cat games off", "gate cat all on", "gate cat all off",
+        "allow ", "gates",
         "prompt", "prompt ", "prompt reset",
         "relock gate", "relock screen-strict", "relock screen", "relock 5m", "relock 15m", "relock 30m", "relock off",
         "voice", "sh ", "sos", "sos set "
@@ -174,6 +229,40 @@ class TerminalView(
             isFillViewport = true
             descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
             setBackgroundColor(ScarletPalette.BLACK)
+            setOnTouchListener { _, ev ->
+                scaleDetector.onTouchEvent(ev)
+                tapDetector.onTouchEvent(ev)
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        swipeStartX = ev.x
+                        swipeStartY = ev.y
+                        swipeMultiTouch = false
+                    }
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        swipeMultiTouch = true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val sx = swipeStartX
+                        val sy = swipeStartY
+                        swipeStartX = -1f
+                        if (!swipeMultiTouch && !isPinching && sx > dp(28f)) {
+                            val dx = ev.x - sx
+                            val dy = ev.y - sy
+                            val absDx = kotlin.math.abs(dx)
+                            val absDy = kotlin.math.abs(dy)
+                            if (absDx > dp(72f) && absDx > 2.2f * absDy) {
+                                onSessionShortcut(if (dx < 0f) "next" else "prev")
+                                return@setOnTouchListener true
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        swipeStartX = -1f
+                        swipeMultiTouch = false
+                    }
+                }
+                isPinching || swipeMultiTouch
+            }
         }
         consoleContainer = LinearLayout(context).apply {
             orientation = VERTICAL
@@ -606,6 +695,10 @@ class TerminalView(
             refreshHintLine()
             scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
         }
+    }
+
+    fun toggleKeyboard() {
+        if (imeView.visibility == View.VISIBLE) hideKeyboard() else showKeyboard()
     }
 
     fun setKeyboardMode(codeMode: Boolean) {

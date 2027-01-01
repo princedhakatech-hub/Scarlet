@@ -54,6 +54,7 @@ class MainActivity : Activity() {
         data class AllowApp(val app: InstalledApp) : PendingGate()
         data class AllowPackage(val pkg: String) : PendingGate()
         data object DisableAutoGateGames : PendingGate()
+        data class AllowCategory(val cat: String, val pkgs: Set<String>, val disableGames: Boolean) : PendingGate()
         data class WeakenLockLen(val newLen: Int) : PendingGate()
         data object SetRelockOff : PendingGate()
         data object ImportBackup : PendingGate()
@@ -67,14 +68,24 @@ class MainActivity : Activity() {
     private var queuedLockedShare: String? = null
     private val sessions = mutableListOf(TerminalView.SessionState())
     private var activeSessionIdx = 0
+    private val clipHistory = ArrayDeque<String>() // Strictly RAM-only (never persisted!)
+    private var clipListenerRegistered = false
+    private var lastListedFiles: List<Triple<String, String, java.io.File>> = emptyList()
+
+    private val clipListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
+        captureClipboardSnapshot()
+    }
 
     companion object {
         private const val REQ_EXPORT_BACKUP = 401
         private const val REQ_IMPORT_BACKUP = 402
         private const val REQ_VOICE_INPUT = 403
+        private const val REQ_PICK_FILE = 404
         private const val REQ_PERM_CONTACTS = 501
         private const val REQ_PERM_SOS = 502
         private const val MAX_CHAIN_DEPTH = 8
+        private const val MAX_CLIP_ITEMS = 20
+        private const val MAX_CLIP_CHARS = 500
         private const val AUTO_UPDATE_COOLDOWN_MS = 5L * 60_000L
         private const val MAX_BACKUP_IMPORT_BYTES = 2 * 1024 * 1024 // 2 MB hard safety cap
         private const val TELEMETRY_INTERVAL_MS = 1_000L
@@ -217,7 +228,16 @@ class MainActivity : Activity() {
             },
             onOpenDrawer = { openDrawer() },
             onSessionShortcut = { action -> handleTabCommand(action) },
-            onScrollbackCleared = { persistScrollback() }
+            onScrollbackCleared = { persistScrollback() },
+            onPinchFontStep = { delta ->
+                val scales = listOf("sm", "md", "lg")
+                val cur = scales.indexOf(prefs.fontScale).coerceAtLeast(0)
+                val next = (cur + delta).coerceIn(0, scales.lastIndex)
+                if (next != cur) {
+                    prefs.fontScale = scales[next]
+                    applyPreferences()
+                }
+            }
         )
 
         configView = ScarletConfigView(
@@ -327,7 +347,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.17"
+        }.getOrNull() ?: "0.0.18"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -535,6 +555,19 @@ class MainActivity : Activity() {
                     terminalView.appendOutput("[err] import failed: ${t.message}")
                 }
             }
+            REQ_PICK_FILE -> {
+                runCatching {
+                    val mime = contentResolver.getType(uri) ?: "*/*"
+                    val view = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, mime)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(Intent.createChooser(view, "Open file").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    terminalView.appendOutput("[ok] opening selected file...")
+                }.onFailure {
+                    terminalView.appendOutput("[err] no app can open selected file")
+                }
+            }
         }
     }
 
@@ -542,6 +575,7 @@ class MainActivity : Activity() {
         super.onResume()
         applyImmersiveMode()
         actions.registerCallbacks()
+        registerClipListener()
         actions.resetNetSpeedBaseline()
         actions.refreshApps()
         maybeAutoRelockByTimeout()
@@ -566,6 +600,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         persistScrollback()
+        unregisterClipListener()
         terminalView.imeView.dismissPopupImmediate()
         lockView.dismissPopup()
         actions.unregisterCallbacks()
@@ -578,6 +613,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         destroyedFlag = true
         ScarletUpdater.statusListener = null
+        unregisterClipListener()
         terminalView.imeView.dismissPopupImmediate()
         lockView.dismissPopup()
         soundEngine.release()
@@ -783,6 +819,16 @@ class MainActivity : Activity() {
                 applyPreferences()
                 terminalView.appendOutput("[ok] auto-gate games = OFF")
             }
+            is PendingGate.AllowCategory -> {
+                val set = prefs.getGatedPackages()
+                val before = set.size
+                set.removeAll(gate.pkgs)
+                prefs.saveGatedPackages(set)
+                val removed = (before - set.size).coerceAtLeast(0)
+                if (gate.disableGames) prefs.autoGateGames = false
+                applyPreferences()
+                terminalView.appendOutput("[ok] category '${gate.cat}' ungated ($removed removed${if (gate.disableGames) ", auto-gate games = OFF" else ""})")
+            }
             is PendingGate.WeakenLockLen -> {
                 prefs.challengeLength = gate.newLen
                 prefs.regenerateChallenge()
@@ -853,6 +899,18 @@ class MainActivity : Activity() {
                     switchToSession((activeSessionIdx + 1) % sessions.size)
                 }
             }
+            "prev" -> {
+                if (sessions.size < 2) {
+                    terminalView.appendOutput("only 1 session open (run `tab new`)")
+                } else {
+                    switchToSession((activeSessionIdx - 1 + sessions.size) % sessions.size)
+                }
+            }
+            "clear" -> {
+                historyCursor = history.size
+                terminalView.clearLog()
+                terminalView.appendOutput("[ok] cleared session ${activeSessionIdx + 1} scrollback")
+            }
             "close" -> {
                 if (sessions.size <= 1) {
                     terminalView.appendOutput("[warn] cannot close last session")
@@ -868,9 +926,23 @@ class MainActivity : Activity() {
                 val desc = sessions.indices.joinToString("  ") {
                     if (it == activeSessionIdx) "[${it + 1}*]" else "[${it + 1}]"
                 }
-                terminalView.appendOutput("sessions: $desc  (tab new|next|close|<1..5>)")
+                terminalView.appendOutput("sessions: $desc  (tab new|next|prev|close|clear [1..5]|list|<1..5>)")
             }
             else -> {
+                if (arg.startsWith("clear ")) {
+                    val idx = (arg.removePrefix("clear ").trim().toIntOrNull() ?: 0) - 1
+                    if (idx !in sessions.indices) {
+                        terminalView.appendOutput("[err] no session #${arg.removePrefix("clear ").trim()} (open: ${sessions.size})")
+                    } else if (idx == activeSessionIdx) {
+                        historyCursor = history.size
+                        terminalView.clearLog()
+                        terminalView.appendOutput("[ok] cleared session ${idx + 1} scrollback")
+                    } else {
+                        sessions[idx] = TerminalView.SessionState()
+                        terminalView.appendOutput("[ok] cleared session ${idx + 1} scrollback (other tabs untouched)")
+                    }
+                    return
+                }
                 val idx = (arg.toIntOrNull() ?: 0) - 1
                 if (idx in sessions.indices) switchToSession(idx)
                 else terminalView.appendOutput("[err] no session #${arg} (open: ${sessions.size})")
@@ -1323,6 +1395,13 @@ class MainActivity : Activity() {
             ScarletNative.ACTION_PROMPT -> handlePromptCommand(res.message)
             ScarletNative.ACTION_COMMANDS -> handleCommandsGuide(res.message)
             ScarletNative.ACTION_CMD -> handleCmdRecipe(res.message, depth)
+            ScarletNative.ACTION_TERMUX -> handleTermuxCommand(res.message)
+            ScarletNative.ACTION_MEDIA -> terminalView.appendOutput(actions.handleMediaCommand(res.message))
+            ScarletNative.ACTION_ALARM -> handleAlarmCommand(res.message)
+            ScarletNative.ACTION_USAGE -> handleUsageCommand(res.message)
+            ScarletNative.ACTION_CLIP -> handleClipCommand(res.message)
+            ScarletNative.ACTION_FILES -> handleFilesCommand(res.message)
+            ScarletNative.ACTION_HISTORY -> handleHistoryCommand(res.message)
             ScarletNative.ACTION_TEXT -> {
                 if (trimmed.equals("sysinfo", true) || trimmed.equals("si", true)) {
                     terminalView.appendOutput(actions.sysInfoLines(prefs))
@@ -1724,7 +1803,7 @@ class MainActivity : Activity() {
                         "  cmd add <cat.name> <type> \"<target>\" [--tier=headless|link|app] [--desc=\"...\"] [--confirm]\n" +
                         "  cmd rm <id>                  delete recipe\n" +
                         "  cmd run <id> [args...]       run recipe (same as typing `<cat.name> [args...]`)\n" +
-                        "  cmd seed comm                restore missing starter comm recipes\n" +
+                        "  cmd seed <pack|all>          seed comm|fin|nav|dev|edu|work|util|all\n" +
                         "  types: uri | share | shortcut | app | macro | sh"
                 )
             }
@@ -1830,12 +1909,13 @@ class MainActivity : Activity() {
                 runRecipeEntry(r, argsStr, callerDepth)
             }
             "seed" -> {
-                val pack = tokens.getOrNull(1)?.lowercase(Locale.ROOT).orEmpty()
-                if (pack == "comm" || pack.isEmpty()) {
-                    val added = recipes.seedCommPack()
-                    terminalView.appendOutput("[ok] comm seed complete ($added added, ${recipes.list("comm").size} total)")
+                val pack = tokens.getOrNull(1)?.lowercase(Locale.ROOT).orEmpty().ifEmpty { "comm" }
+                val added = recipes.seedPack(pack)
+                if (added >= 0) {
+                    val countLabel = if (pack == "all") recipes.allIds().size else recipes.list(pack).size
+                    terminalView.appendOutput("[ok] seed '$pack' complete ($added added, $countLabel total)")
                 } else {
-                    terminalView.appendOutput("[err] unknown seed pack: $pack (available: comm)")
+                    terminalView.appendOutput("[err] unknown seed pack: $pack (use: ${ScarletRecipes.PACK_NAMES.joinToString("|")}|all)")
                 }
             }
             else -> terminalView.appendOutput("[err] unknown cmd subcommand '$sub' (try: cmd --help)")
@@ -1928,6 +2008,43 @@ class MainActivity : Activity() {
         val verb = parts[0].lowercase(Locale.ROOT)
         val query = parts.getOrNull(1)?.trim().orEmpty()
         val queryLower = query.lowercase(Locale.ROOT)
+        if (verb == "gate" && queryLower.startsWith("cat ")) {
+            val catParts = query.substring(4).trim().split(Regex("\\s+"), limit = 2)
+            val cat = catParts.getOrNull(0)?.lowercase(Locale.ROOT).orEmpty()
+            val state = catParts.getOrNull(1)?.lowercase(Locale.ROOT).orEmpty()
+            val validCats = setOf("social", "entertainment", "games", "all")
+            if (cat !in validCats || state !in setOf("on", "off")) {
+                terminalView.appendOutput("[err] usage: gate cat <social|entertainment|games|all> <on|off>")
+                return
+            }
+            if (cat == "games") {
+                if (state == "on") {
+                    prefs.autoGateGames = true
+                    terminalView.appendOutput("[ok] category 'games' gated (auto-gate games = ON)")
+                } else if (!prefs.autoGateGames) {
+                    terminalView.appendOutput("[ok] auto-gate games is already OFF")
+                } else {
+                    promptGate(PendingGate.DisableAutoGateGames, "UNLOCK TO DISABLE: auto-gate games")
+                }
+                return
+            }
+            val pkgs = actions.installedPackagesForCategory(cat)
+            if (state == "on") {
+                val set = prefs.getGatedPackages()
+                val before = set.size
+                set.addAll(pkgs)
+                prefs.saveGatedPackages(set)
+                if (cat == "all") prefs.autoGateGames = true
+                val added = (set.size - before).coerceAtLeast(0)
+                terminalView.appendOutput("[ok] category '$cat' gated ($added newly added, ${pkgs.size} matched)")
+            } else {
+                promptGate(
+                    PendingGate.AllowCategory(cat, pkgs, disableGames = (cat == "all")),
+                    "UNLOCK TO UNGATE: category $cat"
+                )
+            }
+            return
+        }
         if (verb == "gate" && (queryLower == "games" || queryLower == "games on" || queryLower == "games off")) {
             when (queryLower) {
                 "games" -> terminalView.appendOutput(
@@ -2331,6 +2448,265 @@ class MainActivity : Activity() {
                 }
                 is ScarletUpdater.Result.Cancelled -> Unit
             }
+        }
+    }
+
+    private fun registerClipListener() {
+        if (clipListenerRegistered) return
+        runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            cm?.addPrimaryClipChangedListener(clipListener)
+            clipListenerRegistered = true
+        }
+    }
+
+    private fun unregisterClipListener() {
+        if (!clipListenerRegistered) return
+        runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            cm?.removePrimaryClipChangedListener(clipListener)
+        }
+        clipListenerRegistered = false
+    }
+
+    private fun captureClipboardSnapshot() {
+        runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
+            val clip = cm.primaryClip ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val sensitive = clip.description?.extras?.getBoolean(
+                    android.content.ClipDescription.EXTRA_IS_SENSITIVE,
+                    false
+                ) == true
+                if (sensitive) return
+            }
+            if (clip.itemCount <= 0) return
+            val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty()
+            if (text.isEmpty()) return
+            val capped = text.take(MAX_CLIP_CHARS)
+            if (clipHistory.firstOrNull() == capped) return
+            clipHistory.remove(capped)
+            clipHistory.addFirst(capped)
+            while (clipHistory.size > MAX_CLIP_ITEMS) clipHistory.removeLast()
+        }
+    }
+
+    private fun handleTermuxCommand(arg: String) {
+        val trimmed = arg.trim()
+        val lower = trimmed.lowercase(Locale.ROOT)
+        when {
+            trimmed.isEmpty() || lower == "status" -> {
+                val installed = actions.isTermuxInstalled()
+                terminalView.appendOutput(
+                    if (installed) "[ok] Termux installed — run `tx <cmd>` (or `tx setup` for permission steps)"
+                    else "[warn] Termux not installed — run `tx setup`"
+                )
+            }
+            lower == "setup" -> terminalView.appendOutput(actions.termuxSetupGuide())
+            else -> {
+                val (_, msg) = actions.runTermuxCommand(trimmed)
+                terminalView.appendOutput(msg)
+            }
+        }
+    }
+
+    private fun handleAlarmCommand(arg: String) {
+        val parts = arg.trim().split(Regex("\\s+"), limit = 3)
+        val kind = parts.getOrNull(0)?.lowercase(Locale.ROOT).orEmpty()
+        val spec = parts.getOrNull(1).orEmpty()
+        val label = parts.getOrNull(2).orEmpty()
+        val hhmmRegex = Regex("^(\\d{1,2}):(\\d{2})$")
+        val durRegex = Regex("^(\\d+)([mMsS])$")
+        if (kind == "alarm") {
+            val m = hhmmRegex.matchEntire(spec)
+            if (m == null) {
+                terminalView.appendOutput("[err] usage: alarm <HH:MM> [label]")
+                return
+            }
+            val (_, msg) = actions.setAlarm(m.groupValues[1].toInt(), m.groupValues[2].toInt(), label)
+            terminalView.appendOutput(msg)
+            return
+        }
+        // remind <Nm|Ns|HH:MM> [label]
+        hhmmRegex.matchEntire(spec)?.let { m ->
+            val (_, msg) = actions.setAlarm(m.groupValues[1].toInt(), m.groupValues[2].toInt(), label)
+            terminalView.appendOutput(msg)
+            return
+        }
+        durRegex.matchEntire(spec)?.let { m ->
+            val n = m.groupValues[1].toIntOrNull() ?: 0
+            val secs = if (m.groupValues[2].equals("m", true)) n * 60 else n
+            val (_, msg) = actions.setTimer(secs, label)
+            terminalView.appendOutput(msg)
+            return
+        }
+        terminalView.appendOutput("[err] usage: remind <Nm|Ns|HH:MM> [label]")
+    }
+
+    private fun handleUsageCommand(arg: String) {
+        val lower = arg.trim().lowercase(Locale.ROOT)
+        if (lower == "setup") {
+            if (actions.openUsageAccessSettings()) {
+                terminalView.appendOutput("enable Usage Access for 'Scarlet' then run `usage`")
+            } else {
+                terminalView.appendOutput("[err] Usage Access settings unavailable")
+            }
+            return
+        }
+        terminalView.appendOutput(
+            actions.formatUsageStats(prefs.getGatedPackages(), prefs.autoGateGames)
+        )
+    }
+
+    private fun handleClipCommand(arg: String) {
+        val parts = arg.trim().split(Regex("\\s+"), limit = 2)
+        val sub = parts.getOrNull(0)?.lowercase(Locale.ROOT).orEmpty()
+        val idxStr = parts.getOrNull(1)?.trim().orEmpty()
+        when (sub) {
+            "", "list", "ls" -> {
+                if (clipHistory.isEmpty()) {
+                    terminalView.appendOutput("clip history empty (RAM-only, max 20; skips sensitive OTPs/passwords)")
+                    return
+                }
+                val sb = StringBuilder("clipboard (RAM-only, ${clipHistory.size}/$MAX_CLIP_ITEMS):\n")
+                clipHistory.forEachIndexed { i, text ->
+                    val oneLine = text.replace('\n', ' ').take(64)
+                    sb.append("  [${i + 1}] $oneLine\n")
+                }
+                sb.append("  use: clip use <n> | clip qr <n> | clip note <n> | clip clear")
+                terminalView.appendOutput(sb.toString())
+            }
+            "clear" -> {
+                clipHistory.clear()
+                terminalView.appendOutput("[ok] cleared in-RAM clipboard history")
+            }
+            "use", "qr", "note" -> {
+                val idx = (idxStr.toIntOrNull() ?: 0) - 1
+                if (idx !in clipHistory.indices) {
+                    terminalView.appendOutput("[err] invalid clip index '$idxStr' (run `clip`)")
+                    return
+                }
+                val item = clipHistory[idx]
+                when (sub) {
+                    "use" -> {
+                        if (actions.copyToClipboard(item, "Scarlet clip")) {
+                            terminalView.appendOutput("[ok] copied clip #${idx + 1} to clipboard")
+                        } else terminalView.appendOutput("[err] clipboard unavailable")
+                    }
+                    "qr" -> {
+                        closeOverlays()
+                        if (qrView.show(item)) qrView.visibility = View.VISIBLE
+                        else terminalView.appendOutput("[err] clip too long for QR (max 134B)")
+                    }
+                    "note" -> {
+                        val name = "clip_${idx + 1}.txt"
+                        if (notes.save(name, item)) terminalView.appendOutput("[ok] saved $name")
+                        else terminalView.appendOutput("[err] failed to save $name")
+                    }
+                }
+            }
+            else -> terminalView.appendOutput("[err] usage: clip [list|use <n>|qr <n>|note <n>|clear]")
+        }
+    }
+
+    private fun handleFilesCommand(arg: String) {
+        val parts = arg.trim().split(Regex("\\s+"), limit = 2)
+        val sub = parts.getOrNull(0)?.lowercase(Locale.ROOT).orEmpty()
+        when (sub) {
+            "", "ls", "list" -> {
+                val rows = mutableListOf<Triple<String, String, java.io.File>>()
+                val notesDir = java.io.File(filesDir, "notes")
+                notesDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }?.forEach {
+                    rows.add(Triple("note", it.name, it))
+                }
+                val scriptsDir = java.io.File(filesDir, "scripts")
+                scriptsDir.listFiles()?.filter { it.isFile }?.sortedBy { it.name.lowercase(Locale.ROOT) }?.forEach {
+                    rows.add(Triple("script", it.name, it))
+                }
+                val recFile = java.io.File(filesDir, "recipes.json")
+                if (recFile.exists()) rows.add(Triple("recipes", recFile.name, recFile))
+                lastListedFiles = rows
+                if (rows.isEmpty()) {
+                    terminalView.appendOutput("no internal files yet (try `note todo.txt` or `files pick`)")
+                    return
+                }
+                val sb = StringBuilder("internal files (${rows.size}):\n")
+                rows.forEachIndexed { i, (kind, name, f) ->
+                    sb.append("  [${i + 1}] ${kind.padEnd(7)} ${name.padEnd(22)} ${f.length()}B\n")
+                }
+                sb.append("  open: files open <n>  •  external: files pick|dl|docs (SAF)")
+                terminalView.appendOutput(sb.toString())
+            }
+            "open" -> {
+                val idx = (parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0) - 1
+                if (idx !in lastListedFiles.indices) {
+                    terminalView.appendOutput("[err] run `files` first, then `files open <n>`")
+                    return
+                }
+                val (kind, name, f) = lastListedFiles[idx]
+                when (kind) {
+                    "note" -> openEditor(name)
+                    "script" -> {
+                        closeOverlays()
+                        editorView.openCustom(name, scripts.read(name)) { fn, body -> scripts.save(fn, body) }
+                        editorView.visibility = View.VISIBLE
+                    }
+                    "recipes" -> terminalView.appendOutput(
+                        "recipes.json: ${recipes.allIds().size} recipes (${f.length()}B) — inspect via `cmd ls` / `cmd cat <id>`"
+                    )
+                }
+            }
+            "pick", "dl", "docs" -> {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && (sub == "dl" || sub == "docs")) {
+                        val docId = if (sub == "dl") "primary:Download" else "primary:Documents"
+                        putExtra(
+                            android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                            android.net.Uri.parse("content://com.android.externalstorage.documents/document/${android.net.Uri.encode(docId)}")
+                        )
+                    }
+                }
+                runCatching { startActivityForResult(intent, REQ_PICK_FILE) }
+                    .onFailure { terminalView.appendOutput("[err] file picker unavailable") }
+            }
+            else -> terminalView.appendOutput("[err] usage: files [ls|open <n>|pick|dl|docs]")
+        }
+    }
+
+    private fun handleHistoryCommand(arg: String) {
+        val parts = arg.trim().split(Regex("\\s+"), limit = 2)
+        val sub = parts.getOrNull(0)?.lowercase(Locale.ROOT).orEmpty()
+        when (sub) {
+            "", "list", "ls" -> {
+                if (history.isEmpty()) {
+                    terminalView.appendOutput("command history is empty")
+                    return
+                }
+                val sb = StringBuilder("history (${history.size}):\n")
+                history.forEachIndexed { i, cmd -> sb.append("  [${i + 1}] $cmd\n") }
+                sb.append("  rm: history rm <n>  •  wipe: history clear  •  tab wipe: tab clear [1..5]")
+                terminalView.appendOutput(sb.toString())
+            }
+            "rm", "del" -> {
+                val idx = (parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0) - 1
+                val removed = prefs.removeHistoryAt(idx)
+                if (removed == null) {
+                    terminalView.appendOutput("[err] invalid history index (1..${history.size})")
+                } else {
+                    history = prefs.loadHistory()
+                    historyCursor = history.size
+                    terminalView.appendOutput("[ok] removed history #${idx + 1}: $removed")
+                }
+            }
+            "clear" -> {
+                prefs.clearHistory()
+                history.clear()
+                historyCursor = 0
+                terminalView.appendOutput("[ok] command history cleared (lock string & other tabs untouched)")
+            }
+            else -> terminalView.appendOutput("[err] usage: history [list|rm <n>|clear]")
         }
     }
 
