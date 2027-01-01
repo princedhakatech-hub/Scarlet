@@ -29,6 +29,7 @@ object ScarletBackup {
         root.put("pinned_hud", prefs.pinnedHudText)
         root.put("sos_number", prefs.sosNumber)
         root.put("default_pay_pkg", prefs.defaultPayPkg)
+        root.put("auto_gate_games", prefs.autoGateGames)
         root.put("prompt_symbol", prefs.promptSymbol)
 
         val gatedArr = org.json.JSONArray()
@@ -88,6 +89,7 @@ object ScarletBackup {
         if (root.has("pinned_hud")) prefs.pinnedHudText = root.optString("pinned_hud", "")
         if (root.has("sos_number")) prefs.sosNumber = root.optString("sos_number", "")
         if (root.has("default_pay_pkg")) prefs.defaultPayPkg = root.optString("default_pay_pkg", "")
+        if (root.has("auto_gate_games")) prefs.autoGateGames = root.optBoolean("auto_gate_games", true)
         if (root.has("prompt_symbol")) prefs.promptSymbol = ScarletPrefs.sanitizePromptSymbol(root.optString("prompt_symbol", ">"))
         root.optJSONArray("gated_packages")?.let { arr ->
             val restored = mutableSetOf<String>()

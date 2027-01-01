@@ -54,8 +54,9 @@ namespace scarlet_core
 //  46 = ACTION_SCAN            (payload: "" | <upi app alias>)
 //  47 = ACTION_REPLY           (payload: "<id> <text>" via official RemoteInput)
 //  48 = ACTION_NORMAL          (gated exit to normal launcher / home picker)
-//  49 = ACTION_GATE            (payload: "list"|"gate <app>"|"allow <app>")
+//  49 = ACTION_GATE            (payload: "list"|"gate <app>"|"gate games on|off"|"allow <app>")
 //  50 = ACTION_PROMPT          (payload: "status"|"reset"|<utf8 symbol/emoji>)
+//  51 = ACTION_COMMANDS        (payload: "" | <1..9|category|all|cmd>)
 
 const MAX_INPUT_BYTES: u64 = 256u64
 const MAX_PROGRESS_IDX: u64 = 0x7FFF_FFFFu64
@@ -146,7 +147,7 @@ fn pack(action: u64, src: [u8], mut out: [u8]) -> u64 {
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.14", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.15", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
@@ -197,7 +198,10 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
             return pack(6u64, "", mut out)
         }
         if eq_bytes_ci(tok1, "help") || eq_bytes_ci(tok1, "?") {
-            return pack(0u64, "cmds: camera, dialer, open <app>, gate/allow/gates, normal, pay/gpay/phonepe/scan, msgs, reply <id> <msg>, prompt <sym>, notif, wa/sms/call, config, tab, theme, note, = <expr>, hud, timer, lock, update, help", mut out)
+            return pack(0u64, "cmds: camera, dialer, open <app>, gate/allow/gates, normal, pay/gpay/phonepe/scan, msgs, reply <id> <msg>, prompt <sym>, notif, wa/sms/call, config, tab, theme, note, = <expr>, hud, timer, lock, update, commands", mut out)
+        }
+        if eq_bytes_ci(tok1, "commands") || eq_bytes_ci(tok1, "cmds") || eq_bytes_ci(tok1, "man") {
+            return pack(51u64, "", mut out)
         }
         if eq_bytes_ci(tok1, "config") || eq_bytes_ci(tok1, "cfg") {
             return pack(22u64, "", mut out)
@@ -286,7 +290,10 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         if eq_bytes_ci(tok1, "allow") {
             return pack(8u64, "usage: allow <app>", mut out)
         }
-        if eq_bytes_ci(tok1, "prompt") {
+        if eq_bytes_ci(tok1, "commands") || eq_bytes_ci(tok1, "cmds") || eq_bytes_ci(tok1, "man") || eq_bytes_ci(tok1, "help") {
+        return pack(51u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "prompt") {
             return pack(50u64, "status", mut out)
         }
         if eq_bytes_ci(tok1, "voice") || eq_bytes_ci(tok1, "mic") {
@@ -464,6 +471,9 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
     }
     if eq_bytes_ci(tok1, "allow") {
         return pack(49u64, cmd, mut out)
+    }
+    if eq_bytes_ci(tok1, "commands") || eq_bytes_ci(tok1, "cmds") || eq_bytes_ci(tok1, "man") || eq_bytes_ci(tok1, "help") {
+        return pack(51u64, rest1, mut out)
     }
     if eq_bytes_ci(tok1, "prompt") {
         if rest2.len() == 0u64 && eq_bytes_ci(tok2, "reset") {
@@ -703,6 +713,22 @@ test "open preserves payload casing and locklen validates bounds" {
     let up_now = scarlet_route("update now", mut out)
     assert (up_now >> 32u64) == 9u64
     assert eq_bytes_exact(out[0u64..(up_now & 0xFFFF_FFFFu64)], "yes")
+    assert (scarlet_route("commands", mut out) >> 32u64) == 51u64
+    assert (scarlet_route("cmds", mut out) >> 32u64) == 51u64
+    let cm_3 = scarlet_route("commands 3", mut out)
+    assert (cm_3 >> 32u64) == 51u64
+    assert eq_bytes_exact(out[0u64..(cm_3 & 0xFFFF_FFFFu64)], "3")
+    let cm_all = scarlet_route("commands all", mut out)
+    assert (cm_all >> 32u64) == 51u64
+    assert eq_bytes_exact(out[0u64..(cm_all & 0xFFFF_FFFFu64)], "all")
+    let mn_sc = scarlet_route("man scan", mut out)
+    assert (mn_sc >> 32u64) == 51u64
+    assert eq_bytes_exact(out[0u64..(mn_sc & 0xFFFF_FFFFu64)], "scan")
+    let hp_py = scarlet_route("help pay", mut out)
+    assert (hp_py >> 32u64) == 51u64
+    assert eq_bytes_exact(out[0u64..(hp_py & 0xFFFF_FFFFu64)], "pay")
+    assert (scarlet_route("gate games off", mut out) >> 32u64) == 49u64
+    assert (scarlet_route("HELP", mut out) >> 32u64) == 0u64
 }
 
 test "lock checker is case sensitive and rejects empty target" {

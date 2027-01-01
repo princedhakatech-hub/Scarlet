@@ -48,9 +48,16 @@ class MainActivity : Activity() {
     private sealed class PendingGate {
         data class LaunchApp(val app: InstalledApp) : PendingGate()
         data object NormalHome : PendingGate()
+        data object ShowGates : PendingGate()
+        data class AllowApp(val app: InstalledApp) : PendingGate()
+        data class AllowPackage(val pkg: String) : PendingGate()
+        data object DisableAutoGateGames : PendingGate()
+        data class WeakenLockLen(val newLen: Int) : PendingGate()
+        data object SetRelockOff : PendingGate()
     }
 
     private var pendingGateAction: PendingGate? = null
+    private var pendingCmdGuide: Boolean = false
     private var pendingShareText: String? = null
     private var pendingConfirmCmd: String? = null
     private var pendingPermRetry: Triple<String, String, String>? = null
@@ -193,29 +200,17 @@ class MainActivity : Activity() {
                     showTerminalUnlocked()
                 }
                 if (!actions.launchCamera()) terminalView.appendOutput("[err] camera unavailable")
-            },
-            onStatusTripleTap = {
-                if (pendingGateAction != null) {
-                    pendingGateAction = null
-                    showTerminalUnlocked()
-                    terminalView.appendOutput("gate cancelled")
-                } else {
-                    actions.openHomeSettings()
-                }
             }
         )
 
         terminalView = TerminalView(
             context = this,
             onSubmitCommand = { raw -> executeCommand(raw) },
-            onStatusTripleTap = {
-                if (!actions.openHomeSettings()) {
-                    terminalView.appendOutput("[err] home picker unavailable")
-                }
-            },
             onHistoryUp = { stepHistoryUp() },
             onHistoryDown = { stepHistoryDown() },
-            onAppCompletions = { prefix -> actions.findAppCompletions(prefix) },
+            onAppCompletions = { prefix ->
+                actions.findAppCompletions(prefix, prefs.getGatedPackages(), prefs.autoGateGames)
+            },
             onResetInteraction = {
                 clearPendingMatches()
                 historyCursor = history.size
@@ -258,7 +253,20 @@ class MainActivity : Activity() {
                     startInAppUpdate(checkOnly = true, bypassCache = true, skipConfirm = true)
                 }
             },
-            onShowGates = { handleGateCommand("list") },
+            onRequireGate = { token ->
+                when {
+                    token == "normal_home" -> promptGate(PendingGate.NormalHome, "UNLOCK: normal home")
+                    token == "show_gates" -> promptGate(PendingGate.ShowGates, "UNLOCK TO VIEW: gated apps")
+                    token == "disable_auto_gate_games" -> promptGate(PendingGate.DisableAutoGateGames, "UNLOCK TO DISABLE: auto-gate games")
+                    token == "relock_off" -> promptGate(PendingGate.SetRelockOff, "UNLOCK TO DISABLE: auto-relock")
+                    token.startsWith("locklen:") -> {
+                        val targetLen = token.removePrefix("locklen:").toIntOrNull()
+                        if (targetLen != null && targetLen in 12..64) {
+                            promptGate(PendingGate.WeakenLockLen(targetLen), "UNLOCK TO SHRINK: locklen $targetLen")
+                        }
+                    }
+                }
+            },
             onClose = { closeOverlays() }
         ).apply { visibility = View.GONE }
 
@@ -322,7 +330,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.14"
+        }.getOrNull() ?: "0.0.15"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -337,7 +345,7 @@ class MainActivity : Activity() {
             terminalView.appendOutput("[ok] updated v$prevVer -> v$verName")
         }
         prefs.lastInstalledVersion = verName
-        terminalView.appendOutput("type `help` or `config` • swipe left-edge for drawer")
+        terminalView.appendOutput("type `commands` (or `help`) • `config` • swipe left-edge for drawer")
 
         if (prefs.isLocked) {
             showLockScreen()
@@ -643,7 +651,7 @@ class MainActivity : Activity() {
     }
 
     private fun launchAppWithGateCheck(app: InstalledApp) {
-        if (app.packageName in prefs.getGatedPackages()) {
+        if (actions.isEffectivelyGated(app.packageName, prefs.getGatedPackages(), prefs.autoGateGames)) {
             promptGate(
                 PendingGate.LaunchApp(app),
                 "UNLOCK TO OPEN: ${app.label.lowercase(Locale.ROOT)}"
@@ -698,6 +706,34 @@ class MainActivity : Activity() {
             is PendingGate.NormalHome -> {
                 terminalView.appendOutput("[ok] gate unlocked — opening launcher picker...")
                 if (!actions.openHomeSettings()) terminalView.appendOutput("[err] home picker unavailable")
+            }
+            is PendingGate.ShowGates -> {
+                printGatedAppsRevealed()
+            }
+            is PendingGate.AllowApp -> {
+                applyGateChange(add = false, app = gate.app)
+            }
+            is PendingGate.AllowPackage -> {
+                val set = prefs.getGatedPackages()
+                set.remove(gate.pkg)
+                prefs.saveGatedPackages(set)
+                terminalView.appendOutput("[ok] allowed: ${gate.pkg} (no string needed)")
+            }
+            is PendingGate.DisableAutoGateGames -> {
+                prefs.autoGateGames = false
+                applyPreferences()
+                terminalView.appendOutput("[ok] auto-gate games = OFF")
+            }
+            is PendingGate.WeakenLockLen -> {
+                prefs.challengeLength = gate.newLen
+                prefs.regenerateChallenge()
+                applyPreferences()
+                terminalView.appendOutput("[ok] lock challenge length = ${gate.newLen} chars")
+            }
+            is PendingGate.SetRelockOff -> {
+                prefs.relockPolicy = "off"
+                applyPreferences()
+                terminalView.appendOutput("[ok] relock policy = off")
             }
             null -> {
                 terminalView.appendOutput("[ok] unlocked (#${prefs.unlockCount})")
@@ -781,12 +817,13 @@ class MainActivity : Activity() {
     }
 
     private fun clearPendingMatches() {
-        if (pendingMatches.isNotEmpty() || pendingContacts.isNotEmpty() || pendingShareText != null || pendingConfirmCmd != null) {
+        if (pendingMatches.isNotEmpty() || pendingContacts.isNotEmpty() || pendingShareText != null || pendingConfirmCmd != null || pendingCmdGuide) {
             pendingMatches = emptyList()
             pendingContacts = emptyList()
             pendingContactMsg = ""
             pendingShareText = null
             pendingConfirmCmd = null
+            pendingCmdGuide = false
             pendingMode = "open"
             terminalView.setContextHint(null)
         }
@@ -896,6 +933,30 @@ class MainActivity : Activity() {
             return
         }
 
+        // Interactive Command Guide picker — MUST run BEFORE ScarletNative.route()
+        // so digits `1`..`6` aren't swallowed by Blood's ACTION_PICK_INDEX (18)!
+        if (pendingCmdGuide && depth == 0) {
+            pendingCmdGuide = false
+            terminalView.setContextHint(null)
+            val lowerGuide = trimmed.lowercase(Locale.ROOT)
+            when {
+                lowerGuide in setOf("0", "q", "cancel", "exit") -> {
+                    terminalView.appendOutput("[ok] command guide closed")
+                    return
+                }
+                lowerGuide in setOf("a", "all") -> {
+                    terminalView.appendRichLines(ScarletCommandCatalog.buildAllCompact(), persist = false, scrollToTopOfBlock = true)
+                    return
+                }
+                ScarletCommandCatalog.resolveCategoryId(lowerGuide) != null -> {
+                    val catId = ScarletCommandCatalog.resolveCategoryId(lowerGuide)!!
+                    terminalView.appendRichLines(ScarletCommandCatalog.buildCategory(catId), persist = false, scrollToTopOfBlock = true)
+                    return
+                }
+                // Any real command falls through cleanly and runs immediately!
+            }
+        }
+
         // Feature #3: `cmd1 && cmd2` chaining (respecting quoted strings)
         val segments = splitChain(trimmed)
         if (segments.size > 1) {
@@ -1002,7 +1063,13 @@ class MainActivity : Activity() {
                     when (mode) {
                         "info" -> handleOpenResult(actions.openAppInfo(chosen.packageName), mode)
                         "gate" -> applyGateChange(add = true, app = chosen)
-                        "allow" -> applyGateChange(add = false, app = chosen)
+                        "allow" -> {
+                            if (actions.isEffectivelyGated(chosen.packageName, prefs.getGatedPackages(), prefs.autoGateGames)) {
+                                promptGate(PendingGate.AllowApp(chosen), "UNLOCK TO ALLOW: ${chosen.label.lowercase(Locale.ROOT)}")
+                            } else {
+                                terminalView.appendOutput("[ok] ${chosen.label.lowercase(Locale.ROOT)} is already ungated")
+                            }
+                        }
                         else -> launchAppWithGateCheck(chosen)
                     }
                 }
@@ -1016,7 +1083,13 @@ class MainActivity : Activity() {
                     else -> startInAppUpdate(checkOnly = true, bypassCache = false, skipConfirm = false)
                 }
             }
-            ScarletNative.ACTION_APPS -> terminalView.appendOutput(actions.formatAppsList(res.message.takeIf { it.isNotEmpty() }))
+            ScarletNative.ACTION_APPS -> terminalView.appendOutput(
+                actions.formatAppsList(
+                    res.message.takeIf { it.isNotEmpty() },
+                    prefs.getGatedPackages(),
+                    prefs.autoGateGames
+                )
+            )
             ScarletNative.ACTION_SETTINGS -> {
                 if (actions.openSettings()) terminalView.appendOutput("opening device settings...")
                 else terminalView.appendOutput("[err] device settings unavailable")
@@ -1026,10 +1099,7 @@ class MainActivity : Activity() {
                 if (actions.openSettingsPanel(panel)) terminalView.appendOutput("opening $panel panel...")
                 else terminalView.appendOutput("[err] $panel panel unavailable")
             }
-            ScarletNative.ACTION_HOME_SETTINGS -> {
-                if (actions.openHomeSettings()) terminalView.appendOutput("opening default home picker...")
-                else terminalView.appendOutput("[err] home picker unavailable")
-            }
+            ScarletNative.ACTION_HOME_SETTINGS -> promptGate(PendingGate.NormalHome, "UNLOCK: normal home")
             ScarletNative.ACTION_IME_SETTINGS -> {
                 if (actions.openImeSettings()) terminalView.appendOutput("enable 'Scarlet Hacker Keyboard' in settings")
                 else terminalView.appendOutput("[err] keyboard settings unavailable")
@@ -1043,14 +1113,20 @@ class MainActivity : Activity() {
             ScarletNative.ACTION_LOCKLEN -> {
                 val n = res.message.toIntOrNull()
                 if (n != null && n in 12..64) {
-                    prefs.challengeLength = n
-                    prefs.regenerateChallenge()
-                    terminalView.appendOutput("[ok] lock challenge length = $n chars")
+                    if (n < prefs.challengeLength) {
+                        promptGate(PendingGate.WeakenLockLen(n), "UNLOCK TO SHRINK: locklen $n")
+                    } else {
+                        prefs.challengeLength = n
+                        prefs.regenerateChallenge()
+                        terminalView.appendOutput("[ok] lock challenge length = $n chars")
+                    }
                 } else terminalView.appendOutput("[err] usage: locklen <12..64>")
             }
             ScarletNative.ACTION_RELOCK -> {
                 if (res.message == "status") {
                     terminalView.appendOutput("relock policy: ${prefs.relockPolicy} (usage: relock gate|screen-strict|screen|5m|15m|30m|off)")
+                } else if (res.message == "off" && prefs.relockPolicy != "off") {
+                    promptGate(PendingGate.SetRelockOff, "UNLOCK TO DISABLE: auto-relock")
                 } else {
                     prefs.relockPolicy = res.message
                     terminalView.appendOutput("[ok] relock policy = ${res.message}")
@@ -1184,19 +1260,12 @@ class MainActivity : Activity() {
             ScarletNative.ACTION_NORMAL -> promptGate(PendingGate.NormalHome, "UNLOCK: normal home")
             ScarletNative.ACTION_GATE -> handleGateCommand(res.message)
             ScarletNative.ACTION_PROMPT -> handlePromptCommand(res.message)
+            ScarletNative.ACTION_COMMANDS -> handleCommandsGuide(res.message)
             ScarletNative.ACTION_TEXT -> {
                 if (trimmed.equals("sysinfo", true) || trimmed.equals("si", true)) {
                     terminalView.appendOutput(actions.sysInfoLines(prefs))
                 } else if (trimmed == "?" || trimmed.equals("help", true)) {
-                    terminalView.appendOutput(
-                        "apps:   camera | dialer | open <app> | info <app> | apps [filter]\n" +
-                            "gate:   gate <app> | allow <app> | gates | normal | lock\n" +
-                            "pay:    pay [upi@id] [amt] | gpay | phonepe | paytm | bharatpe | bhim | scan\n" +
-                            "comms:  msgs | reply <id> <msg> | notif [app|clear|setup] | call | sms | wa\n" +
-                            "hw/web: torch [on|off] | wifi..sound | g | yt | map | url | qr | voice | sos\n" +
-                            "shell:  prompt <sym> | alias | macro | && | script | note | = <expr> | export\n" +
-                            "deck:   config | tab | theme | hud | timer | drawer | setup | stats | diag"
-                    )
+                    handleCommandsGuide("")
                 } else terminalView.appendOutput(res.message)
             }
             ScarletNative.ACTION_UNKNOWN -> terminalView.appendOutput("[err] ${res.message}")
@@ -1487,39 +1556,95 @@ class MainActivity : Activity() {
         terminalView.appendOutput(ScarletNotifService.replyToIndex(this, id, body))
     }
 
+    private fun handleCommandsGuide(arg: String) {
+        val trimmed = arg.trim()
+        val lower = trimmed.lowercase(Locale.ROOT)
+        when {
+            lower.isEmpty() -> {
+                pendingCmdGuide = true
+                terminalView.appendRichLines(ScarletCommandCatalog.buildMenu(), persist = false, scrollToTopOfBlock = true)
+                terminalView.setContextHint("guide: [1-9] category • [A] all • [0] close")
+            }
+            lower == "a" || lower == "all" -> {
+                pendingCmdGuide = false
+                terminalView.appendRichLines(ScarletCommandCatalog.buildAllCompact(), persist = false, scrollToTopOfBlock = true)
+            }
+            ScarletCommandCatalog.resolveCategoryId(lower) != null -> {
+                pendingCmdGuide = false
+                val catId = ScarletCommandCatalog.resolveCategoryId(lower)!!
+                terminalView.appendRichLines(ScarletCommandCatalog.buildCategory(catId), persist = false, scrollToTopOfBlock = true)
+            }
+            else -> {
+                pendingCmdGuide = false
+                terminalView.appendRichLines(ScarletCommandCatalog.buildManCard(trimmed), persist = false, scrollToTopOfBlock = true)
+            }
+        }
+    }
+
+    private fun printGatedAppsRevealed() {
+        val gated = prefs.getGatedPackages()
+        val totalHidden = actions.countGatedInstalled(gated, prefs.autoGateGames)
+        val gamesState = if (prefs.autoGateGames) "ON" else "OFF"
+        if (gated.isEmpty()) {
+            terminalView.appendOutput("explicit blocklist: (empty)  •  auto-gate games: $gamesState ($totalHidden hidden total)")
+        } else {
+            val lines = gated.sorted().joinToString("\n") { pkg ->
+                "  • ${actions.appLabelForPackage(pkg).lowercase(Locale.ROOT)}  ($pkg)"
+            }
+            terminalView.appendOutput(
+                "gated apps (${gated.size} explicit, $totalHidden hidden incl. games):\n" +
+                    "$lines\n  auto-gate games: $gamesState  •  normal/home is always gated"
+            )
+        }
+    }
+
     private fun handleGateCommand(arg: String) {
         val trimmed = arg.trim()
         if (trimmed.isEmpty() || trimmed.equals("list", true)) {
-            val gated = prefs.getGatedPackages()
-            if (gated.isEmpty()) {
-                terminalView.appendOutput("no gated apps (usage: gate <app>)")
-            } else {
-                val lines = gated.sorted().joinToString("\n") { pkg ->
-                    "  • ${actions.appLabelForPackage(pkg).lowercase(Locale.ROOT)}  ($pkg)"
-                }
-                terminalView.appendOutput("gated apps (${gated.size}):\n$lines\n  (normal/home is always gated)")
-            }
+            promptGate(PendingGate.ShowGates, "UNLOCK TO VIEW: gated apps")
             return
         }
         val parts = trimmed.split(Regex("\\s+"), limit = 2)
         val verb = parts[0].lowercase(Locale.ROOT)
         val query = parts.getOrNull(1)?.trim().orEmpty()
+        val queryLower = query.lowercase(Locale.ROOT)
+        if (verb == "gate" && (queryLower == "games" || queryLower == "games on" || queryLower == "games off")) {
+            when (queryLower) {
+                "games" -> terminalView.appendOutput(
+                    "auto-gate games: ${if (prefs.autoGateGames) "ON" else "OFF"} (usage: gate games on|off)"
+                )
+                "games on" -> {
+                    prefs.autoGateGames = true
+                    terminalView.appendOutput("[ok] auto-gate games = ON (all games hidden & gated)")
+                }
+                "games off" -> {
+                    if (!prefs.autoGateGames) terminalView.appendOutput("[ok] auto-gate games is already OFF")
+                    else promptGate(PendingGate.DisableAutoGateGames, "UNLOCK TO DISABLE: auto-gate games")
+                }
+            }
+            return
+        }
         if (query.isEmpty() || (verb != "gate" && verb != "allow")) {
-            terminalView.appendOutput("[err] usage: gates | gate <app> | allow <app>")
+            terminalView.appendOutput("[err] usage: gates | gate <app> | gate games on|off | allow <app>")
             return
         }
         val add = (verb == "gate")
-        // Allow direct package name removal even if app was uninstalled
+        // Allow direct package name removal even if app was uninstalled (gated!)
         if (!add && query.contains('.') && query in prefs.getGatedPackages()) {
-            val set = prefs.getGatedPackages()
-            set.remove(query)
-            prefs.saveGatedPackages(set)
-            terminalView.appendOutput("[ok] allowed: $query (no string needed)")
+            promptGate(PendingGate.AllowPackage(query), "UNLOCK TO ALLOW: $query")
             return
         }
         val (single, multi) = actions.resolveInstalledApp(query)
         when {
-            single != null -> applyGateChange(add, single)
+            single != null -> {
+                if (add) {
+                    applyGateChange(add = true, app = single)
+                } else if (actions.isEffectivelyGated(single.packageName, prefs.getGatedPackages(), prefs.autoGateGames)) {
+                    promptGate(PendingGate.AllowApp(single), "UNLOCK TO ALLOW: ${single.label.lowercase(Locale.ROOT)}")
+                } else {
+                    terminalView.appendOutput("[ok] ${single.label.lowercase(Locale.ROOT)} is already ungated")
+                }
+            }
             multi.isNotEmpty() -> handleOpenResult(OpenResult.Multiple(multi), verb)
             else -> terminalView.appendOutput("[err] app not found: $query")
         }

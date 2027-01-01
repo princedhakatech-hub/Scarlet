@@ -1,9 +1,11 @@
 package dev.scarlet.shell
 
 import android.content.Context
+import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -28,7 +30,6 @@ import android.widget.TextView
 class TerminalView(
     context: Context,
     private val onSubmitCommand: (String) -> Unit,
-    private val onStatusTripleTap: () -> Unit,
     private val onHistoryUp: () -> String?,
     private val onHistoryDown: () -> String?,
     private val onAppCompletions: (String) -> List<String> = { emptyList() },
@@ -40,7 +41,20 @@ class TerminalView(
     private val onScrollbackCleared: () -> Unit = {}
 ) : LinearLayout(context) {
 
-    data class LogLine(val time: String, val isCmd: Boolean, val text: String)
+    enum class SpanRole {
+        HEADER, PICKER, CMD, ARGS, ALIAS, SUMMARY, EXAMPLE, BADGE_GATED, BADGE_WARN, BADGE_OK
+    }
+
+    data class RichSpan(val text: String, val role: SpanRole, val bold: Boolean = false)
+    data class RichLine(val text: String, val spans: List<RichSpan>)
+
+    data class LogLine(
+        val time: String,
+        val isCmd: Boolean,
+        val text: String,
+        val spans: List<RichSpan>? = null,
+        val persist: Boolean = true
+    )
 
     data class SessionState(
         val lines: MutableList<LogLine> = mutableListOf(),
@@ -78,8 +92,6 @@ class TerminalView(
 
     private var cursorOn = true
     private var currentTime = "00:00"
-    private var lastTap = 0L
-    private var tapCount = 0
     private var edgeStartX = -1f
     private var edgeTriggered = false
 
@@ -91,7 +103,7 @@ class TerminalView(
         "note", "notes", "code ", "hud ", "hud clear", "timer ",
         "drawer", "setup", "stats", "diag",
         "sysinfo", "si", "lock", "locklen ", "relock ",
-        "clear", "cls", "help", "wifi", "bt", "bluetooth", "data",
+        "clear", "cls", "help", "commands", "cmds", "man ", "wifi", "bt", "bluetooth", "data",
         "dnd", "display", "sound", "kb code", "kb shell", "ime setup",
         "settings", "settings home", "exit-launcher",
         "update", "update -y", "update now", "update check", "update check --fresh",
@@ -100,7 +112,8 @@ class TerminalView(
         "script new ", "script list", "script edit ", "script run ", "script rm ",
         "call ", "contact ", "sms ", "wa ", "notif", "notif setup", "notif clear",
         "msgs", "reply ", "pay", "pay list", "pay status", "pay set ", "gpay", "phonepe", "bharatpe", "paytm", "bhim",
-        "scan", "scan gpay", "scan phonepe", "scan paytm", "scan bhim", "scan bharatpe", "qr scan", "normal", "home", "gate ", "allow ", "gates",
+        "scan", "scan gpay", "scan phonepe", "scan paytm", "scan bhim", "scan bharatpe", "qr scan",
+        "normal", "home", "gate ", "gate games on", "gate games off", "allow ", "gates",
         "prompt", "prompt ", "prompt reset",
         "relock gate", "relock screen-strict", "relock screen", "relock 5m", "relock 15m", "relock 30m", "relock off",
         "voice", "sh ", "sos", "sos set "
@@ -110,12 +123,11 @@ class TerminalView(
         orientation = VERTICAL
         setBackgroundColor(ScarletPalette.BLACK)
 
-        // Single-line minimal telemetry bar
+        // Single-line minimal telemetry bar (NO unguarded launcher exit bypass!)
         topBar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
-            contentDescription = "Scarlet terminal status bar. Triple-tap to switch default launcher."
-            setOnClickListener { handleStatusTap() }
+            contentDescription = "Scarlet terminal status bar."
         }
         telemetryLeft = TextView(context).apply {
             text = "SCARLET / shell"
@@ -404,7 +416,7 @@ class TerminalView(
 
     fun exportScrollbackJson(maxLines: Int = 120): String {
         val arr = org.json.JSONArray()
-        for (entry in lines.takeLast(maxLines)) {
+        for (entry in lines.filter { it.persist }.takeLast(maxLines)) {
             val obj = org.json.JSONObject()
             obj.put("t", entry.time)
             obj.put("c", entry.isCmd)
@@ -635,6 +647,39 @@ class TerminalView(
         renderScrollback(forceScrollBottom = shouldScroll)
     }
 
+    /** Appends semantic colorized lines (re-tinted live across all 5 themes!). */
+    fun appendRichLines(
+        richLines: List<RichLine>,
+        persist: Boolean = false,
+        scrollToTopOfBlock: Boolean = true
+    ) {
+        if (richLines.isEmpty()) return
+        for (rl in richLines) {
+            lines.add(LogLine("", isCmd = false, text = rl.text, spans = rl.spans, persist = persist))
+        }
+        trimLines()
+        val targetStartLogical = (lines.size - richLines.size).coerceAtLeast(0)
+        renderScrollback(forceScrollBottom = !scrollToTopOfBlock)
+        if (scrollToTopOfBlock) {
+            scrollbackView.post {
+                val layout = scrollbackView.layout
+                val fullText = scrollbackView.text
+                if (layout != null && fullText != null) {
+                    var charOff = 0
+                    var nlSeen = 0
+                    while (nlSeen < targetStartLogical && charOff < fullText.length) {
+                        if (fullText[charOff] == '\n') nlSeen++
+                        charOff++
+                    }
+                    val visualLine = layout.getLineForOffset(charOff.coerceIn(0, fullText.length))
+                    scrollView.smoothScrollTo(0, layout.getLineTop(visualLine))
+                } else {
+                    scrollView.fullScroll(View.FOCUS_DOWN)
+                }
+            }
+        }
+    }
+
     fun replaceLastOutputLine(text: String) {
         val shouldScroll = isNearBottom()
         if (lines.isNotEmpty() && !lines.last().isCmd) {
@@ -671,6 +716,19 @@ class TerminalView(
         }
     }
 
+    private fun roleColor(role: SpanRole): Int = when (role) {
+        SpanRole.HEADER -> ScarletPalette.SCARLET_BRIGHT
+        SpanRole.PICKER -> ScarletPalette.CRIMSON
+        SpanRole.CMD -> ScarletPalette.TEXT_MAIN
+        SpanRole.ARGS -> ScarletPalette.TEXT_WARN
+        SpanRole.ALIAS -> ScarletPalette.TEXT_DIM
+        SpanRole.SUMMARY -> ScarletPalette.TEXT_OK
+        SpanRole.EXAMPLE -> ScarletPalette.TEXT_MUTED
+        SpanRole.BADGE_GATED -> ScarletPalette.TEXT_ERR
+        SpanRole.BADGE_WARN -> ScarletPalette.TEXT_WARN
+        SpanRole.BADGE_OK -> ScarletPalette.TEXT_OK
+    }
+
     private fun renderScrollback(forceScrollBottom: Boolean) {
         if (lines.isEmpty()) {
             scrollbackView.text = ""
@@ -689,6 +747,17 @@ class TerminalView(
                 val cStart = sb.length
                 sb.append("${entry.text}\n")
                 sb.setSpan(ForegroundColorSpan(ScarletPalette.TEXT_MAIN), cStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            } else if (entry.spans != null) {
+                for (sp in entry.spans) {
+                    if (sp.text.isEmpty()) continue
+                    val s = sb.length
+                    sb.append(sp.text)
+                    sb.setSpan(ForegroundColorSpan(roleColor(sp.role)), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    if (sp.bold) {
+                        sb.setSpan(StyleSpan(Typeface.BOLD), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                }
+                sb.append('\n')
             } else {
                 val oStart = sb.length
                 sb.append("${entry.text}\n")
@@ -741,16 +810,6 @@ class TerminalView(
         }
 
         promptView.text = sb
-    }
-
-    private fun handleStatusTap() {
-        val now = System.currentTimeMillis()
-        if (now - lastTap < 600L) tapCount++ else tapCount = 1
-        lastTap = now
-        if (tapCount >= 3) {
-            tapCount = 0
-            onStatusTripleTap()
-        }
     }
 
     private fun buildCompactQuickIcon(

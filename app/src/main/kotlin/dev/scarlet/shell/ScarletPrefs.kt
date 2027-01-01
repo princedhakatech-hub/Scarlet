@@ -55,6 +55,7 @@ class ScarletPrefs(context: Context) {
         private const val KEY_MACROS_JSON = "macros_json"
         private const val KEY_SOS_NUMBER = "sos_number"
         private const val KEY_GATED_PACKAGES_JSON = "gated_packages_json"
+        private const val KEY_AUTO_GATE_GAMES = "auto_gate_games"
         private const val KEY_DEFAULT_PAY_PKG = "default_pay_pkg"
         private const val KEY_PROMPT_SYMBOL = "prompt_symbol"
 
@@ -191,6 +192,10 @@ class ScarletPrefs(context: Context) {
     var defaultPayPkg: String
         get() = safeString(KEY_DEFAULT_PAY_PKG, "")
         set(value) = prefs.edit().putString(KEY_DEFAULT_PAY_PKG, value.trim().take(120)).apply()
+
+    var autoGateGames: Boolean
+        get() = safeBool(KEY_AUTO_GATE_GAMES, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_GATE_GAMES, value).apply()
 
     var promptSymbol: String
         get() = sanitizePromptSymbol(safeString(KEY_PROMPT_SYMBOL, ">"))

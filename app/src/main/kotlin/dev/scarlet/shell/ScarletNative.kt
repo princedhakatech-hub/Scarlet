@@ -63,6 +63,7 @@ object ScarletNative {
     const val ACTION_NORMAL = 48
     const val ACTION_GATE = 49
     const val ACTION_PROMPT = 50
+    const val ACTION_COMMANDS = 51
 
     private const val TRAP_SENTINEL = -1L
     private const val MAX_CONSECUTIVE_TRAPS = 3
@@ -242,9 +243,10 @@ object ScarletNative {
                 "clear", "cls" -> RouteResult(ACTION_CLEAR, "", false)
                 "help", "?" -> RouteResult(
                     ACTION_TEXT,
-                    "cmds: camera, dialer, open <app>, gate/allow/gates, normal, pay/gpay/phonepe/scan, msgs, reply <id> <msg>, prompt <sym>, notif, wa/sms/call, config, tab, theme, note, = <expr>, hud, timer, lock, update, help",
+                    "cmds: camera, dialer, open <app>, gate/allow/gates, normal, pay/gpay/phonepe/scan, msgs, reply <id> <msg>, prompt <sym>, notif, wa/sms/call, config, tab, theme, note, = <expr>, hud, timer, lock, update, commands",
                     false
                 )
+                "commands", "cmds", "man" -> RouteResult(ACTION_COMMANDS, "", false)
                 "config", "cfg" -> RouteResult(ACTION_CONFIG, "", false)
                 "tab", "tabs" -> RouteResult(ACTION_TAB, "list", false)
                 "theme" -> RouteResult(ACTION_THEME, "list", false)
@@ -329,6 +331,7 @@ object ScarletNative {
             "gate" -> if (parts.size == 2 && t2 == "list") RouteResult(ACTION_GATE, "list", false)
             else RouteResult(ACTION_GATE, trimmed, false)
             "allow" -> RouteResult(ACTION_GATE, trimmed, false)
+            "commands", "cmds", "man", "help" -> RouteResult(ACTION_COMMANDS, rest1, false)
             "prompt" -> if (parts.size == 2 && t2 == "reset") RouteResult(ACTION_PROMPT, "reset", false)
             else RouteResult(ACTION_PROMPT, rest1, false)
             "script" -> RouteResult(ACTION_SCRIPT, rest1, false)

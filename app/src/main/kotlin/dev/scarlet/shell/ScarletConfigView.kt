@@ -22,7 +22,7 @@ class ScarletConfigView(
     private val onOpenSetup: () -> Unit,
     private val availableUpdateProvider: () -> String? = { null },
     private val onUpdateAction: () -> Unit = {},
-    private val onShowGates: () -> Unit = {},
+    private val onRequireGate: (String) -> Unit = {},
     private val onClose: () -> Unit
 ) : LinearLayout(context) {
 
@@ -134,21 +134,42 @@ class ScarletConfigView(
             } else {
                 lengths[idx]
             }
-            prefs.challengeLength = next
-            prefs.regenerateChallenge()
-            onSettingsChanged()
-            rebuild()
+            if (next < prefs.challengeLength) {
+                onClose()
+                onRequireGate("locklen:$next")
+            } else {
+                prefs.challengeLength = next
+                prefs.regenerateChallenge()
+                onSettingsChanged()
+                rebuild()
+            }
         }
         addOptionRow("auto-relock", prefs.relockPolicy.uppercase()) {
             val policies = listOf("gate", "screen-strict", "screen", "5m", "15m", "30m", "off")
             val idx = policies.indexOf(prefs.relockPolicy)
-            prefs.relockPolicy = policies[(idx + 1) % policies.size]
-            onSettingsChanged()
-            rebuild()
+            val next = policies[(idx + 1) % policies.size]
+            if (next == "off" && prefs.relockPolicy != "off") {
+                onClose()
+                onRequireGate("relock_off")
+            } else {
+                prefs.relockPolicy = next
+                onSettingsChanged()
+                rebuild()
+            }
         }
-        addActionRow("gated apps (edit: gate/allow)", "[${prefs.getGatedPackages().size} GATED]") {
+        addOptionRow("auto-gate games", onOff(prefs.autoGateGames)) {
+            if (prefs.autoGateGames) {
+                onClose()
+                onRequireGate("disable_auto_gate_games")
+            } else {
+                prefs.autoGateGames = true
+                onSettingsChanged()
+                rebuild()
+            }
+        }
+        addActionRow("gated apps (edit: gate/allow)", "[${actions.countGatedInstalled(prefs.getGatedPackages(), prefs.autoGateGames)} HIDDEN]") {
             onClose()
-            onShowGates()
+            onRequireGate("show_gates")
         }
 
         addSection("// SYSTEM & SETUP")
@@ -165,7 +186,10 @@ class ScarletConfigView(
             }
         }
         addActionRow("run onboarding wizard", "[SETUP]") { onOpenSetup() }
-        addActionRow("default home launcher", "[OPEN]") { actions.openHomeSettings() }
+        addActionRow("default home launcher", "[GATED]") {
+            onClose()
+            onRequireGate("normal_home")
+        }
         addActionRow("scarlet hacker keyboard", "[ENABLE]") { actions.openImeSettings() }
         addActionRow("battery optimization", "[CHECK]") { actions.openBatterySettings() }
         addActionRow("export backup (SAF)", "[SAVE]") {

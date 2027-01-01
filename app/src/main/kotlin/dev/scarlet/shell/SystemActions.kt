@@ -138,28 +138,65 @@ class SystemActions(private val context: Context) {
             )
     }
 
-    fun findAppCompletions(prefix: String): List<String> {
+    fun isGamePackage(pkg: String): Boolean = try {
+        val ai = pm.getApplicationInfo(pkg, 0)
+        isGameAppInfo(ai)
+    } catch (_: Throwable) {
+        false
+    }
+
+    private fun isGameAppInfo(ai: ApplicationInfo): Boolean {
+        if (ai.category == ApplicationInfo.CATEGORY_GAME) return true
+        @Suppress("DEPRECATION")
+        return (ai.flags and ApplicationInfo.FLAG_IS_GAME) != 0
+    }
+
+    fun isEffectivelyGated(pkg: String, gatedSet: Set<String>, autoGateGames: Boolean): Boolean =
+        pkg in gatedSet || (autoGateGames && isGamePackage(pkg))
+
+    fun countGatedInstalled(gatedSet: Set<String>, autoGateGames: Boolean): Int {
+        if (appsCache.isEmpty()) refreshApps()
+        return appsCache.count { isEffectivelyGated(it.packageName, gatedSet, autoGateGames) }
+    }
+
+    fun findAppCompletions(
+        prefix: String,
+        gatedSet: Set<String> = emptySet(),
+        autoGateGames: Boolean = false
+    ): List<String> {
         val p = prefix.trim().lowercase(Locale.ROOT)
         if (appsCache.isEmpty()) refreshApps()
         return appsCache
+            .filter { !isEffectivelyGated(it.packageName, gatedSet, autoGateGames) }
             .map { it.label }
             .filter { p.isEmpty() || it.lowercase(Locale.ROOT).startsWith(p) }
             .take(10)
     }
 
-    fun formatAppsList(filter: String? = null): String {
-        val list = listApps(filter)
-        if (list.isEmpty()) {
-            return if (filter.isNullOrBlank()) "no apps indexed" else "no apps matching '$filter'"
+    fun formatAppsList(
+        filter: String? = null,
+        gatedSet: Set<String> = emptySet(),
+        autoGateGames: Boolean = false
+    ): String {
+        val all = listApps(filter)
+        val visible = all.filter { !isEffectivelyGated(it.packageName, gatedSet, autoGateGames) }
+        val hiddenCount = all.size - visible.size
+        val hiddenNote = if (hiddenCount > 0) "  (+$hiddenCount gated apps hidden)" else ""
+        if (visible.isEmpty()) {
+            return if (filter.isNullOrBlank()) {
+                if (hiddenCount > 0) "apps (0 visible)$hiddenNote" else "no apps indexed"
+            } else {
+                if (hiddenCount > 0) "no visible apps matching '$filter'$hiddenNote" else "no apps matching '$filter'"
+            }
         }
-        val shown = list.take(24).joinToString("   ") { it.label.lowercase(Locale.ROOT) }
-        val suffix = if (list.size > 24) "  (+${list.size - 24} more)" else ""
+        val shown = visible.take(24).joinToString("   ") { it.label.lowercase(Locale.ROOT) }
+        val suffix = if (visible.size > 24) "  (+${visible.size - 24} more)" else ""
         val header = if (filter.isNullOrBlank()) {
-            "apps (${list.size}): "
+            "apps (${visible.size}): "
         } else {
-            "matches (${list.size}): "
+            "matches (${visible.size}): "
         }
-        return header + shown + suffix
+        return header + shown + suffix + hiddenNote
     }
 
     companion object {

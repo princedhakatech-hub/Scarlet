@@ -25,8 +25,7 @@ class LockScreenView(
     context: Context,
     private val onUnlock: () -> Unit,
     private val onQuickPhone: () -> Unit,
-    private val onQuickCamera: () -> Unit,
-    private val onStatusTripleTap: () -> Unit
+    private val onQuickCamera: () -> Unit
 ) : LinearLayout(context) {
 
     private var targetString: String = ""
@@ -50,8 +49,6 @@ class LockScreenView(
     private val imeView: ScarletImeView
 
     private var cursorOn = true
-    private var lastStatusTap = 0L
-    private var statusTapCount = 0
     private var progressAnimator: ValueAnimator? = null
     private var displayedProgressPx = 0
 
@@ -59,12 +56,11 @@ class LockScreenView(
         orientation = VERTICAL
         setBackgroundColor(ScarletPalette.BLACK)
 
-        // Top single-line status header
+        // Top single-line status header (NO unguarded launcher exit bypass!)
         val topBar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
-            contentDescription = "Scarlet lock screen status bar. Triple-tap to switch default launcher."
-            setOnClickListener { handleStatusTap() }
+            contentDescription = "Scarlet gate status bar."
         }
         statusLeft = TextView(context).apply {
             text = "SCARLET :: LOCKED"
@@ -435,7 +431,7 @@ class LockScreenView(
 
         hintView.text = when {
             hasError -> "[mismatch at char ${matchedLen + 1} — BKSP or CLR]"
-            failedSubmitCount >= 3 -> "[keep typing exact chars • triple-tap top bar to exit]"
+            failedSubmitCount >= 3 -> "[keep typing exact chars — case-sensitive]"
             else -> "[clipboard disabled  •  autocorrect off]"
         }
         hintView.setTextColor(if (hasError) ScarletPalette.TEXT_WARN else ScarletPalette.TEXT_DIM)
@@ -478,21 +474,11 @@ class LockScreenView(
             failedSubmitCount++
             triggerErrorShake()
             hintView.text = if (failedSubmitCount >= 3) {
-                "[invalid — keep typing exact chars • triple-tap top bar to exit]"
+                "[invalid — keep typing exact chars (case-sensitive)]"
             } else {
                 "[invalid string — keep typing exact chars]"
             }
             hintView.setTextColor(ScarletPalette.SCARLET_BRIGHT)
-        }
-    }
-
-    private fun handleStatusTap() {
-        val now = System.currentTimeMillis()
-        if (now - lastStatusTap < 600L) statusTapCount++ else statusTapCount = 1
-        lastStatusTap = now
-        if (statusTapCount >= 3) {
-            statusTapCount = 0
-            onStatusTripleTap()
         }
     }
 
