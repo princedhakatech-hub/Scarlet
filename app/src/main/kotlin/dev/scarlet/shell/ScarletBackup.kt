@@ -36,6 +36,7 @@ object ScarletBackup {
         root.put("kb_popup", prefs.kbPopup)
         root.put("immersive_status_bar", prefs.immersiveStatusBar)
         root.put("cmd_timestamps", prefs.cmdTimestamps)
+        root.put("prism_bg", prefs.prismBgEnabled)
         if (recipes != null) root.put("recipes", recipes.exportJsonArray())
 
         val gatedArr = org.json.JSONArray()
@@ -130,6 +131,7 @@ object ScarletBackup {
         if (root.has("kb_popup")) { prefs.kbPopup = root.optBoolean("kb_popup", true); restoredSettings++ }
         if (root.has("immersive_status_bar")) { prefs.immersiveStatusBar = root.optBoolean("immersive_status_bar", true); restoredSettings++ }
         if (root.has("cmd_timestamps")) { prefs.cmdTimestamps = root.optBoolean("cmd_timestamps", true); restoredSettings++ }
+        if (root.has("prism_bg")) { prefs.prismBgEnabled = root.optBoolean("prism_bg", true); restoredSettings++ }
 
         var restoredGates = 0
         root.optJSONArray("gated_packages")?.let { arr ->

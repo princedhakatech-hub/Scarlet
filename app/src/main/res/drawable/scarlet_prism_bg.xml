@@ -1,0 +1,76 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="512dp"
+    android:height="512dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <!-- Outer split facets -->
+    <path
+        android:fillColor="#0D0D10"
+        android:pathData="M256,56 L256,456 L116,256 Z" />
+    <path
+        android:fillColor="#180508"
+        android:pathData="M256,56 L396,256 L256,456 Z" />
+
+    <!-- Middle recessed frame -->
+    <path
+        android:fillColor="#141418"
+        android:pathData="M256,112 L256,400 L155,256 Z" />
+    <path
+        android:fillColor="#29060B"
+        android:pathData="M256,112 L357,256 L256,400 Z" />
+
+    <!-- Inner core diamond -->
+    <path
+        android:fillColor="#1E070B"
+        android:pathData="M256,184 L256,328 L206,256 Z" />
+    <path
+        android:fillColor="#540A13"
+        android:pathData="M256,184 L306,256 L256,328 Z" />
+
+    <!-- Crisp linework strokes -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#6B0E18"
+        android:strokeWidth="3"
+        android:strokeLineJoin="miter"
+        android:pathData="M256,56 L396,256 L256,456 L116,256 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#BFE50914"
+        android:strokeWidth="2.5"
+        android:strokeLineJoin="miter"
+        android:pathData="M256,56 L396,256 L256,456" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#6B0E18"
+        android:strokeWidth="2.5"
+        android:strokeLineJoin="miter"
+        android:pathData="M256,112 L357,256 L256,400 L155,256 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#99E50914"
+        android:strokeWidth="2"
+        android:strokeLineJoin="miter"
+        android:pathData="M256,112 L357,256 L256,400" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#D9E50914"
+        android:strokeWidth="2.5"
+        android:strokeLineJoin="miter"
+        android:pathData="M256,184 L306,256 L256,328 L206,256 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#B3E50914"
+        android:strokeWidth="2"
+        android:pathData="M256,56 L256,456" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#6B0E18"
+        android:strokeWidth="2.5"
+        android:pathData="M116,256 L155,256" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#BFE50914"
+        android:strokeWidth="2.5"
+        android:pathData="M357,256 L396,256" />
+</vector>

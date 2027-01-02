@@ -211,6 +211,11 @@ class ScarletConfigView(
             onSettingsChanged()
             rebuild()
         }
+        addBoolRow("prism background", "subtle Scarlet Prism watermark behind shell", prefs.prismBgEnabled) {
+            prefs.prismBgEnabled = !prefs.prismBgEnabled
+            onSettingsChanged()
+            rebuild()
+        }
         addBoolRow("haptic feedback", "subtle click vibration on keys & rows", prefs.hapticsEnabled) {
             prefs.hapticsEnabled = !prefs.hapticsEnabled
             onSettingsChanged()

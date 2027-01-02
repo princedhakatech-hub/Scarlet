@@ -66,6 +66,7 @@ class ScarletPrefs(context: Context) {
         private const val KEY_EXPIRED_TEMP_NOTICES_JSON = "expired_temp_notices_json"
         private const val KEY_CONTACT_ALIASES_JSON = "contact_aliases_json"
         private const val KEY_CMD_TIMESTAMPS = "cmd_timestamps"
+        private const val KEY_PRISM_BG = "prism_bg"
 
         val PROMPT_PRESETS: List<String> = listOf(">", "$", "₹", "#", "λ", "»", "→", "€", "⚡", "🩸")
 
@@ -233,6 +234,10 @@ class ScarletPrefs(context: Context) {
     var cmdTimestamps: Boolean
         get() = safeBool(KEY_CMD_TIMESTAMPS, true)
         set(value) = prefs.edit().putBoolean(KEY_CMD_TIMESTAMPS, value).apply()
+
+    var prismBgEnabled: Boolean
+        get() = safeBool(KEY_PRISM_BG, true)
+        set(value) = prefs.edit().putBoolean(KEY_PRISM_BG, value).apply()
 
     fun getGatedPackages(): MutableSet<String> {
         if (!prefs.contains(KEY_GATED_PACKAGES_JSON)) {

@@ -6,10 +6,4 @@
     <path
         android:fillColor="#000000"
         android:pathData="M0,0h108v108h-108z" />
-    <!-- Thin chamfered crimson outer border -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#8B0000"
-        android:strokeWidth="2.5"
-        android:pathData="M34,24 L74,24 L84,34 L84,74 L74,84 L34,84 L24,74 L24,34 Z" />
 </vector>

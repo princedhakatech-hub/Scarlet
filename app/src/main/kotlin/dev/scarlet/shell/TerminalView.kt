@@ -9,6 +9,8 @@ import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -72,6 +74,7 @@ class TerminalView(
     private var activeTabIdx = 0
     private var customHint: String? = null
     private var zenMode = false
+    private var prismBgEnabled = true
     private var previewEnabled = true
     private var showCmdTimestamps = true
     private var promptSymbol: String = ">"
@@ -88,6 +91,8 @@ class TerminalView(
     private val tabDivider: View
     private val hudBanner: TextView
     private val updateBanner: TextView
+    private val consoleHost: FrameLayout
+    private val prismBgView: ImageView
     private val scrollView: ScrollView
     private val consoleContainer: LinearLayout
     private val welcomeCard: LinearLayout
@@ -275,6 +280,25 @@ class TerminalView(
         }
         addView(updateBanner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
+        // Host FrameLayout keeps subtle Scarlet Prism behind scrollback ONLY (never behind keyboard!)
+        consoleHost = FrameLayout(context).apply {
+            setBackgroundColor(ScarletPalette.BLACK)
+        }
+        prismBgView = ImageView(context).apply {
+            setImageResource(R.drawable.scarlet_prism_bg)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            alpha = 0.22f
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        consoleHost.addView(
+            prismBgView,
+            FrameLayout.LayoutParams(dp(212f), dp(212f), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(46f)
+            }
+        )
+
         // Natural full-screen CMD/PowerShell ScrollView (scrollback + flowing prompt together!)
         // Zero setTextIsSelectable(true) and FOCUS_BLOCK_DESCENDANTS eliminates Android's snap-to-top bug!
         scrollView = ScrollView(context).apply {
@@ -282,7 +306,7 @@ class TerminalView(
             isScrollbarFadingEnabled = true
             isFillViewport = true
             descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            setBackgroundColor(ScarletPalette.BLACK)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             setOnTouchListener { _, ev ->
                 scaleDetector.onTouchEvent(ev)
                 tapDetector.onTouchEvent(ev)
@@ -321,7 +345,7 @@ class TerminalView(
         consoleContainer = LinearLayout(context).apply {
             orientation = VERTICAL
             setPadding(dp(16f), dp(14f), dp(16f), dp(16f))
-            setBackgroundColor(ScarletPalette.BLACK)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             setOnClickListener { showKeyboard() }
         }
         // Minimal empty-session welcome card (auto-hides once user runs commands!)
@@ -391,7 +415,7 @@ class TerminalView(
             textSize = 14f
             setLineSpacing(dp(3f).toFloat(), 1f)
             setPadding(0, dp(2f), 0, dp(6f))
-            setBackgroundColor(ScarletPalette.BLACK)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             setTextColor(ScarletPalette.TEXT_MAIN)
             setTextIsSelectable(false)
             isFocusable = false
@@ -401,7 +425,8 @@ class TerminalView(
         consoleContainer.addView(scrollbackView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         consoleContainer.addView(promptView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         scrollView.addView(consoleContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        consoleHost.addView(scrollView, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(consoleHost, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
         // Live inline calc / fuzzy app / command preview strip (tappable!)
         previewLine = TextView(context).apply {
@@ -768,6 +793,8 @@ class TerminalView(
         rebuildBottomBar()
 
         // Concept C `hud` skin adds crisp brutalist crimson framing around console & header!
+        consoleHost.setBackgroundColor(ScarletPalette.BLACK)
+        prismBgView.visibility = if (prismBgEnabled) View.VISIBLE else View.GONE
         if (ScarletPalette.isHudTheme) {
             topBar.background = ScarletPalette.boxDrawable(
                 fill = ScarletPalette.KEY_BG,
@@ -776,14 +803,14 @@ class TerminalView(
                 radiusPx = ScarletPalette.dpF(context, 2f)
             )
             scrollView.background = ScarletPalette.boxDrawable(
-                fill = ScarletPalette.BLACK,
+                fill = android.graphics.Color.TRANSPARENT,
                 stroke = ScarletPalette.BORDER_KEY,
                 strokePx = dpMin1(1f),
                 radiusPx = ScarletPalette.dpF(context, 2f)
             )
         } else {
             topBar.background = null
-            scrollView.setBackgroundColor(ScarletPalette.BLACK)
+            scrollView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
         imeView.refreshTheme()
         refreshTelemetryLeft()
@@ -979,6 +1006,11 @@ class TerminalView(
     fun setZenMode(enabled: Boolean) {
         zenMode = enabled
         scrollView.visibility = if (enabled) View.INVISIBLE else View.VISIBLE
+    }
+
+    fun setPrismBgEnabled(enabled: Boolean) {
+        prismBgEnabled = enabled
+        prismBgView.visibility = if (enabled) View.VISIBLE else View.GONE
     }
 
     private fun refreshHintLine() {

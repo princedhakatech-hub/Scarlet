@@ -1,11 +1,9 @@
-# SCARLET v0.0.26 — Zero-IPC Key Popup, Radio Telemetry & Emoji Page
+# SCARLET v0.0.27 — Scarlet Prism Logo & OLED Watermark
 
-- **Silky 120 FPS Key Popup (`ScarletImeView`):** Replaced per-keypress `GradientDrawable` allocation, `PopupWindow.update()` Binder IPC, and `ViewPropertyAnimator` churn with a single static full-width transparent `Canvas` overlay (`PopupBubbleView`) that draws cached-paint bubbles with `invalidate()` only — zero Binder IPC, zero allocations, zero stutter on FuntouchOS 15.
-- **Upgraded Top Header Telemetry (`SystemActions` + `TerminalView` + `MainActivity`):**
-  - Replaced confusing `CELL` fallback label with **`DATA`** (keeping `WIFI`, `5G`, `4G`, `3G`, `2G`, `ETH`, `NET`, `OFF`).
-  - Added zero-permission **`BT`** (muted when Bluetooth radio ON-idle) and **`BT+`** (amber bold when BT audio device connected), plus **`HP`** for wired/USB headsets.
-  - Added safe best-effort **`AP`** badge (amber bold) when hotspot/SoftAP is active.
-- **Keyboard Polish & Emoji Page (`ScarletImeView`):**
-  - Added **`EMO`** (`symPage = 3`) in `SHELL`/`CODE` modes with 20 zero-duplicate everyday emojis (`👍 ❤️ 😂 🔥 🙏 👌 ✅ ⚡ 🩸 🎯 📌 🚀 📞 📍 ₹ ⏰ 🔒 📁 💬 ✨`).
-  - Brightened and enlarged utility arrows (`← → ↑ ↓`) and hide (`⌄`) glyph (`13.5dp`, `TEXT_MAIN`).
-- Pure `#000000` OLED black stays default.
+- **Deterministic VectorDrawable (`res/drawable/scarlet_prism_bg.xml`):** Clean symmetrical split-facet Scarlet Prism (~1.4 KB vector XML, zero outer rings, zero raster bloat, transparent background for pure `#000000` OLED blending).
+- **Adaptive Launcher Icon (`ic_launcher_foreground.xml` + `ic_launcher_background.xml`):** Same Scarlet Prism mathematically centered inside the `66×66` safe zone on pure OLED black (zero tip clipping on circle/squircle masks).
+- **Subtle In-App Watermark (`TerminalView` + `LockScreenView`):**
+  - Renders faintly (`alpha = 0.22f`, `212dp`) behind the terminal scrollback upper-middle third ONLY — never behind keyboard keys!
+  - Renders even fainter (`alpha = 0.16f`, `180dp`) above the lock screen challenge box.
+  - Controlled by new **`prism background`** toggle in `[UI]` tab (`ScarletPrefs.prismBgEnabled`, default `true`, synced in `ScarletBackup.kt` as `"prism_bg"`).
+- Zero new permissions, zero third-party deps, pure `#000000` OLED black preserved.

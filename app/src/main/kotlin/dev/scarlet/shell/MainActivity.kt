@@ -362,7 +362,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.26"
+        }.getOrNull() ?: "0.0.27"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -431,6 +431,8 @@ class MainActivity : Activity() {
         terminalView.imeView.popupEnabled = prefs.kbPopup
         terminalView.setPromptSymbol(prefs.promptSymbol)
         terminalView.setCmdTimestamps(prefs.cmdTimestamps)
+        terminalView.setPrismBgEnabled(prefs.prismBgEnabled)
+        lockView.setPrismBgEnabled(prefs.prismBgEnabled)
         terminalView.applyThemeAndFont(prefs.fontScale)
         terminalView.updateUpdateBanner(availableUpdateTag)
         val gatedCnt = actions.countGatedInstalled(prefs.getGatedPackages(), prefs.autoGateGames)

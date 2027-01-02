@@ -3,22 +3,78 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Crisp crimson `S>` / block-cursor emblem -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF2A3C"
-        android:strokeWidth="5.5"
-        android:strokeLineCap="square"
-        android:strokeLineJoin="miter"
-        android:pathData="M48,38 L33,38 L33,53 L47,53 L47,69 L32,69" />
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#E50914"
-        android:strokeWidth="5.5"
-        android:strokeLineCap="square"
-        android:strokeLineJoin="miter"
-        android:pathData="M56,42 L68,54 L56,66" />
-    <path
-        android:fillColor="#FF2A3C"
-        android:pathData="M71,62 L79,62 L79,70 L71,70 Z" />
+    <!-- Scarlet Prism centered inside the 66x66 adaptive icon safe zone (y=24..84, x=33..75) -->
+    <group
+        android:translateX="54"
+        android:translateY="54"
+        android:scaleX="0.15"
+        android:scaleY="0.15">
+        <group
+            android:translateX="-256"
+            android:translateY="-256">
+            <path
+                android:fillColor="#0D0D10"
+                android:pathData="M256,56 L256,456 L116,256 Z" />
+            <path
+                android:fillColor="#180508"
+                android:pathData="M256,56 L396,256 L256,456 Z" />
+            <path
+                android:fillColor="#141418"
+                android:pathData="M256,112 L256,400 L155,256 Z" />
+            <path
+                android:fillColor="#29060B"
+                android:pathData="M256,112 L357,256 L256,400 Z" />
+            <path
+                android:fillColor="#1E070B"
+                android:pathData="M256,184 L256,328 L206,256 Z" />
+            <path
+                android:fillColor="#540A13"
+                android:pathData="M256,184 L306,256 L256,328 Z" />
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#8B1220"
+                android:strokeWidth="6"
+                android:strokeLineJoin="miter"
+                android:pathData="M256,56 L396,256 L256,456 L116,256 Z" />
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#E50914"
+                android:strokeWidth="5"
+                android:strokeLineJoin="miter"
+                android:pathData="M256,56 L396,256 L256,456" />
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#7A111D"
+                android:strokeWidth="4.5"
+                android:strokeLineJoin="miter"
+                android:pathData="M256,112 L357,256 L256,400 L155,256 Z" />
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#CC1826"
+                android:strokeWidth="4"
+                android:strokeLineJoin="miter"
+                android:pathData="M256,112 L357,256 L256,400" />
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#FF2A3C"
+                android:strokeWidth="4.5"
+                android:strokeLineJoin="miter"
+                android:pathData="M256,184 L306,256 L256,328 L206,256 Z" />
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#CCE50914"
+                android:strokeWidth="3.5"
+                android:pathData="M256,56 L256,456" />
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#7A111D"
+                android:strokeWidth="4.5"
+                android:pathData="M116,256 L155,256" />
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#E50914"
+                android:strokeWidth="4.5"
+                android:pathData="M357,256 L396,256" />
+        </group>
+    </group>
 </vector>

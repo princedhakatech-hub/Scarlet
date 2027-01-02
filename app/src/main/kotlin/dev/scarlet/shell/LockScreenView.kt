@@ -11,6 +11,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.animation.CycleInterpolator
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -38,6 +39,7 @@ class LockScreenView(
     private val statusLeft: TextView
     private val statusRight: TextView
     private val centerScroll: ScrollView
+    private val prismBgView: ImageView
     private val headerLabel: TextView
     private val targetView: TextView
     private val progressTrack: FrameLayout
@@ -80,11 +82,30 @@ class LockScreenView(
         // Hairline crimson rule
         addView(ScarletPalette.dividerLine(context), LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
 
+        // Subtle Scarlet Prism watermark faintly above challenge box (pure OLED black behind keyboard!)
+        val centerHost = FrameLayout(context).apply {
+            setBackgroundColor(ScarletPalette.BLACK)
+        }
+        prismBgView = ImageView(context).apply {
+            setImageResource(R.drawable.scarlet_prism_bg)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            alpha = 0.16f
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        centerHost.addView(
+            prismBgView,
+            FrameLayout.LayoutParams(dp(180f), dp(180f), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(24f)
+            }
+        )
+
         // Scrollable center challenge area so `locklen 64` never clips on short screens!
         centerScroll = ScrollView(context).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
-            setBackgroundColor(ScarletPalette.BLACK)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
         val centerArea = LinearLayout(context).apply {
             orientation = VERTICAL
@@ -167,7 +188,11 @@ class LockScreenView(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT
         ))
-        addView(centerScroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        centerHost.addView(centerScroll, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        addView(centerHost, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
         // Built-in Scarlet Hacker Keyboard in LOCK mode (5-row zero-duplicate layout with real SPACE)
         imeView = ScarletImeView(context, object : ScarletImeView.KeyListener {
@@ -232,6 +257,10 @@ class LockScreenView(
             else -> 14.5f
         }
         renderChallenge()
+    }
+
+    fun setPrismBgEnabled(enabled: Boolean) {
+        prismBgView.visibility = if (enabled) View.VISIBLE else View.GONE
     }
 
     fun updateStatus(
