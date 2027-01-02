@@ -43,7 +43,7 @@ object ScarletCommandCatalog {
         Category(2, "gate", "Lock, Gates & Security", "anti-doomscroll gates, games & lock policy", listOf("lock", "security", "games")),
         Category(3, "pay", "Payments & QR", "UPI apps, intents, QR scanner & generator", listOf("upi", "qr", "payment", "payments")),
         Category(4, "comms", "Messages, Calls & Alerts", "WhatsApp/SMS/Telegram reply & calls", listOf("msg", "msgs", "whatsapp", "calls", "notif")),
-        Category(5, "hw", "Hardware & Quick Settings", "torch, wifi, bt, sound, voice & SOS", listOf("hardware", "settings", "sos")),
+        Category(5, "hw", "Hardware, Network & Quick Settings", "torch, wifi, bt, net, sound, voice & SOS", listOf("hardware", "network", "settings", "sos")),
         Category(6, "web", "Web & Navigation", "search, YouTube without feeds, maps, URLs", listOf("browser", "search", "maps")),
         Category(7, "shell", "Shell, Scripts & Math", "calc, aliases, macros, &&, scripts, notes", listOf("script", "code", "math", "calc")),
         Category(8, "ui", "UI, Tabs, Themes & Prompt", "config, tabs, 5 themes, prompt, HUD, timer", listOf("theme", "themes", "prompt", "tabs")),
@@ -91,16 +91,10 @@ object ScarletCommandCatalog {
             categoryId = 2, keywords = listOf("freeze", "focus", "doomscroll"), actionCodes = listOf(5)
         ),
         CommandEntry(
-            name = "normal", args = "", aliases = listOf("home"), badge = Badge.GATED,
-            summary = "Exit to default home picker only after typing the long string.",
+            name = "normal", args = "", aliases = listOf("home", "exit-launcher", "settings home"), badge = Badge.GATED,
+            summary = "Switch to normal Android Home launcher only after typing the long string.",
             example = "normal", example2 = "home",
-            categoryId = 2, keywords = listOf("launcher", "exit", "default"), actionCodes = listOf(48)
-        ),
-        CommandEntry(
-            name = "exit-launcher", args = "", aliases = listOf("settings home"), badge = Badge.GATED,
-            summary = "Gated default Home launcher switcher (cannot bypass without string).",
-            example = "settings home", example2 = "exit-launcher",
-            categoryId = 2, keywords = listOf("launcher", "switch", "home"), actionCodes = listOf(13)
+            categoryId = 2, keywords = listOf("launcher", "exit", "default", "switch"), actionCodes = listOf(48, 13)
         ),
         CommandEntry(
             name = "gate", args = "<app>", aliases = emptyList(), badge = Badge.INSTANT,
@@ -276,6 +270,12 @@ object ScarletCommandCatalog {
             example = "alarm 07:30 wake", example2 = "remind 15m stretch",
             categoryId = 5, keywords = listOf("clock", "wake", "reminder", "timer"), actionCodes = listOf(55)
         ),
+        CommandEntry(
+            name = "net", args = "[ip|dns <host>|ping <host> [n]]", aliases = listOf("ip", "dns", "ping"), badge = Badge.INSTANT,
+            summary = "Linux network tools: link status, local IPs, DNS lookup & TCP ping.",
+            example = "ip", example2 = "ping 1.1.1.1 3",
+            categoryId = 5, keywords = listOf("network", "wifi", "ipv4", "ipv6", "latency", "rtt"), actionCodes = listOf(61)
+        ),
 
         // [6] Web & Navigation
         CommandEntry(
@@ -335,8 +335,8 @@ object ScarletCommandCatalog {
             categoryId = 7, keywords = listOf("scar", "automate", "code"), actionCodes = listOf(36)
         ),
         CommandEntry(
-            name = "note", args = "[name]", aliases = listOf("code", "notes"), badge = Badge.SHELL,
-            summary = "Open full-screen line-numbered note/code editor, or list saved notes.",
+            name = "note", args = "[name]", aliases = listOf("notes"), badge = Badge.SHELL,
+            summary = "Open full-screen line-numbered note editor, or list saved notes.",
             example = "note todo.txt", example2 = "notes",
             categoryId = 7, keywords = listOf("editor", "write", "scratch", "txt"), actionCodes = listOf(25)
         ),
@@ -363,12 +363,6 @@ object ScarletCommandCatalog {
             summary = "Copy last output block, last command, or line N from bottom (skips sensitive output).",
             example = "copy", example2 = "copy cmd",
             categoryId = 7, keywords = listOf("clipboard", "yank", "cp", "output"), actionCodes = emptyList()
-        ),
-        CommandEntry(
-            name = "net", args = "[ip|dns <host>|ping <host> [n]]", aliases = listOf("ip", "dns", "ping"), badge = Badge.INSTANT,
-            summary = "Linux network tools: link status, local IPs, DNS lookup & TCP ping.",
-            example = "ip", example2 = "ping 1.1.1.1 3",
-            categoryId = 5, keywords = listOf("network", "wifi", "ipv4", "ipv6", "latency", "rtt"), actionCodes = listOf(61)
         ),
         CommandEntry(
             name = "pass", args = "[12..64] [--no-sym]", aliases = listOf("hash", "b64", "epoch", "tz"), badge = Badge.SHELL,
@@ -398,7 +392,7 @@ object ScarletCommandCatalog {
         // [8] UI, Tabs, Themes & Prompt
         CommandEntry(
             name = "config", args = "", aliases = listOf("cfg"), badge = Badge.INSTANT,
-            summary = "Open Scarlet Control Center (themes, prompt, lock, updates, backup).",
+            summary = "Open Scarlet Control Center (presets, themes, keyboard, lock, bridges, updates).",
             example = "config", example2 = "cfg",
             categoryId = 8, keywords = listOf("control", "options", "panel"), actionCodes = listOf(22)
         ),
@@ -433,22 +427,10 @@ object ScarletCommandCatalog {
             categoryId = 8, keywords = listOf("pomodoro", "countdown", "focus"), actionCodes = listOf(27)
         ),
         CommandEntry(
-            name = "drawer", args = "", aliases = emptyList(), badge = Badge.INSTANT,
-            summary = "Open the animated quick drawer (presets, sessions, pinned, status, workspace).",
-            example = "drawer", example2 = "",
-            categoryId = 8, keywords = listOf("sidebar", "menu", "swipe"), actionCodes = listOf(30)
-        ),
-        CommandEntry(
             name = "preset", args = "[list|normal|comm|dev|night|minimal]", aliases = emptyList(), badge = Badge.INSTANT,
-            summary = "Apply a safe workspace preset (never hides prompt or weakens gates).",
+            summary = "Apply a safe workspace preset (also in `config -> [UI]`; never hides prompt or weakens gates).",
             example = "preset normal", example2 = "preset dev",
             categoryId = 8, keywords = listOf("mode", "workspace", "normal", "reset", "night", "minimal"), actionCodes = listOf(24)
-        ),
-        CommandEntry(
-            name = "pin", args = "[list|add <cmd>|rm <n|cmd>|clear]", aliases = emptyList(), badge = Badge.INSTANT,
-            summary = "Pin up to 6 quick commands to the drawer (synced in backups).",
-            example = "pin add msgs wa", example2 = "pin rm 1",
-            categoryId = 8, keywords = listOf("favorite", "drawer", "shortcut", "quick"), actionCodes = listOf(30)
         ),
         CommandEntry(
             name = "clear", args = "", aliases = listOf("cls"), badge = Badge.INSTANT,
@@ -460,7 +442,7 @@ object ScarletCommandCatalog {
         // [9] System, Backup & Updates
         CommandEntry(
             name = "update", args = "[check|fresh|-y|log]", aliases = listOf("changelog"), badge = Badge.INSTANT,
-            summary = "Check GitHub Releases, view full changelog, or self-update safely.",
+            summary = "Check GitHub Releases, open `update log` (alias: `changelog`), or self-update safely.",
             example = "update", example2 = "update log",
             categoryId = 9, keywords = listOf("upgrade", "release", "apk", "version", "changelog", "notes"), actionCodes = listOf(9)
         ),
@@ -496,7 +478,7 @@ object ScarletCommandCatalog {
         ),
         CommandEntry(
             name = "setup", args = "", aliases = listOf("onboarding"), badge = Badge.INSTANT,
-            summary = "Launch the interactive checklist (default Home, IME, updates, lock).",
+            summary = "First-run OS permission checklist (Home, system-wide IME, unknown apps).",
             example = "setup", example2 = "onboarding",
             categoryId = 9, keywords = listOf("wizard", "install", "first run"), actionCodes = listOf(28)
         ),

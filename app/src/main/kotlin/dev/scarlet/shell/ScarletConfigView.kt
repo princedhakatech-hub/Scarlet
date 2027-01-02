@@ -30,6 +30,8 @@ class ScarletConfigView(
     private val onRequireGate: (String) -> Unit = {},
     private val onSoundPreview: () -> Unit = {},
     private val onRunCommand: (String) -> Unit = {},
+    private val onApplyPreset: (String) -> Unit = {},
+    private val onOpenStats: () -> Unit = {},
     private val recipeCountProvider: () -> Int = { 0 },
     private val onClose: () -> Unit
 ) : LinearLayout(context) {
@@ -160,6 +162,7 @@ class ScarletConfigView(
     }
 
     private fun buildUiTab() {
+        addWorkspacePresetsRow()
         addOptionRow("theme", "5 OLED presets (blood/crimson/ember/sunlight/hud)", prefs.themeId.uppercase(), ScarletPalette.TEXT_MAIN) {
             val themes = listOf("blood", "crimson", "ember", "sunlight", "hud")
             val next = themes[(themes.indexOf(prefs.themeId) + 1) % themes.size]
@@ -180,25 +183,8 @@ class ScarletConfigView(
             onSettingsChanged()
             rebuild()
         }
-        addOptionRow("keyboard utility row", "switch between shell & code symbols", prefs.keyboardMode.uppercase(), ScarletPalette.TEXT_MAIN) {
-            prefs.keyboardMode = if (prefs.keyboardMode == "shell") "code" else "shell"
-            onSettingsChanged()
-            rebuild()
-        }
-        addOptionRow("kb click sound", "Blood 0.0.28 native DSP synthesizer", prefs.kbSound.uppercase(), ScarletPalette.TEXT_MAIN) {
-            val presets = ScarletSoundEngine.PRESETS
-            prefs.kbSound = presets[(presets.indexOf(prefs.kbSound) + 1) % presets.size]
-            onSettingsChanged()
-            onSoundPreview()
-            rebuild()
-        }
-        addBoolRow("kb key popup", "Apple-style key magnification bubble", prefs.kbPopup) {
-            prefs.kbPopup = !prefs.kbPopup
-            onSettingsChanged()
-            rebuild()
-        }
-        addBoolRow("hide status bar", "immersive OLED bar with cutout padding", prefs.immersiveStatusBar) {
-            prefs.immersiveStatusBar = !prefs.immersiveStatusBar
+        addBoolRow("prism background", "subtle Scarlet Prism watermark behind shell", prefs.prismBgEnabled) {
+            prefs.prismBgEnabled = !prefs.prismBgEnabled
             onSettingsChanged()
             rebuild()
         }
@@ -207,13 +193,13 @@ class ScarletConfigView(
             onSettingsChanged()
             rebuild()
         }
-        addBoolRow("zen mode", "hide old history (keeps prompt visible)", prefs.zenMode) {
-            prefs.zenMode = !prefs.zenMode
+        addBoolRow("hide status bar", "immersive OLED bar with cutout padding", prefs.immersiveStatusBar) {
+            prefs.immersiveStatusBar = !prefs.immersiveStatusBar
             onSettingsChanged()
             rebuild()
         }
-        addBoolRow("prism background", "subtle Scarlet Prism watermark behind shell", prefs.prismBgEnabled) {
-            prefs.prismBgEnabled = !prefs.prismBgEnabled
+        addBoolRow("zen mode", "hide old history (keeps prompt visible)", prefs.zenMode) {
+            prefs.zenMode = !prefs.zenMode
             onSettingsChanged()
             rebuild()
         }
@@ -224,6 +210,25 @@ class ScarletConfigView(
         }
         addBoolRow("vol-down = CTRL", "hardware shortcut when not playing media", prefs.volCtrlEnabled) {
             prefs.volCtrlEnabled = !prefs.volCtrlEnabled
+            onSettingsChanged()
+            rebuild()
+        }
+
+        addSection("// KEYBOARD (INSIDE SCARLET)")
+        addOptionRow("utility row (shell/code)", "switch between shell & code symbols", prefs.keyboardMode.uppercase(), ScarletPalette.TEXT_MAIN) {
+            prefs.keyboardMode = if (prefs.keyboardMode == "shell") "code" else "shell"
+            onSettingsChanged()
+            rebuild()
+        }
+        addOptionRow("click sound", "Blood 0.0.28 native DSP synthesizer", prefs.kbSound.uppercase(), ScarletPalette.TEXT_MAIN) {
+            val presets = ScarletSoundEngine.PRESETS
+            prefs.kbSound = presets[(presets.indexOf(prefs.kbSound) + 1) % presets.size]
+            onSettingsChanged()
+            onSoundPreview()
+            rebuild()
+        }
+        addBoolRow("key popup", "key magnification bubble while typing", prefs.kbPopup) {
+            prefs.kbPopup = !prefs.kbPopup
             onSettingsChanged()
             rebuild()
         }
@@ -327,39 +332,6 @@ class ScarletConfigView(
             onRunCommand("cmd ls")
         }
 
-        val txOk = actions.isTermuxInstalled()
-        addOptionRow(
-            "termux bridge (tx)",
-            if (txOk) "installed — tap to check status" else "not installed — tap for setup guide",
-            if (txOk) "OK" else "SETUP",
-            if (txOk) ScarletPalette.EMERALD_OK else ScarletPalette.AMBER_WARN
-        ) {
-            onClose()
-            onRunCommand(if (txOk) "tx status" else "tx setup")
-        }
-
-        val notifOk = ScarletNotifService.isEnabled(context)
-        addOptionRow(
-            "notification access",
-            if (notifOk) "live msgs & RemoteInput reply active" else "required for `msgs` & `reply`",
-            if (notifOk) "ON" else "SETUP",
-            if (notifOk) ScarletPalette.EMERALD_OK else ScarletPalette.AMBER_WARN
-        ) {
-            onClose()
-            onRunCommand(if (notifOk) "msgs" else "notif setup")
-        }
-
-        val usageOk = actions.hasUsageAccess()
-        addOptionRow(
-            "usage access",
-            if (usageOk) "powers `usage` & device storage stats" else "opt-in for screen-time & df breakdown",
-            if (usageOk) "ON" else "SETUP",
-            if (usageOk) ScarletPalette.EMERALD_OK else ScarletPalette.AMBER_WARN
-        ) {
-            onClose()
-            onRunCommand(if (usageOk) "usage" else "usage setup")
-        }
-
         val payLabel = prefs.defaultPayPkg.takeIf { it.isNotBlank() }?.let {
             SystemActions.UPI_APPS.firstOrNull { p -> p.second == it }?.first?.uppercase() ?: "SET"
         } ?: "AUTO"
@@ -371,6 +343,69 @@ class ScarletConfigView(
         addOptionRow("storage & RAM (df)", "view internal, RAM & Scarlet footprint", "OPEN", ScarletPalette.TEXT_MAIN) {
             onClose()
             onRunCommand("df")
+        }
+
+        addSection("// PERMISSIONS & BRIDGES")
+        val notifOk = ScarletNotifService.isEnabled(context)
+        addOptionRow(
+            "notification access (msgs)",
+            if (notifOk) "live msgs & RemoteInput reply active" else "required for `msgs` & `reply`",
+            if (notifOk) "ON" else "SETUP",
+            if (notifOk) ScarletPalette.EMERALD_OK else ScarletPalette.AMBER_WARN
+        ) {
+            onClose()
+            onRunCommand(if (notifOk) "msgs" else "notif setup")
+        }
+
+        val usageOk = actions.hasUsageAccess()
+        addOptionRow(
+            "usage access (usage)",
+            if (usageOk) "powers `usage` & device storage stats" else "opt-in for screen-time & df breakdown",
+            if (usageOk) "ON" else "SETUP",
+            if (usageOk) ScarletPalette.EMERALD_OK else ScarletPalette.AMBER_WARN
+        ) {
+            onClose()
+            onRunCommand(if (usageOk) "usage" else "usage setup")
+        }
+
+        val txOk = actions.isTermuxInstalled()
+        addOptionRow(
+            "termux bridge (tx)",
+            if (txOk) "installed — tap to check status" else "not installed — tap for setup guide",
+            if (txOk) "OK" else "SETUP",
+            if (txOk) ScarletPalette.EMERALD_OK else ScarletPalette.AMBER_WARN
+        ) {
+            onClose()
+            onRunCommand(if (txOk) "tx status" else "tx setup")
+        }
+
+        val shizukuOk = ScarletShizuku.isInstalled(context)
+        addOptionRow(
+            "shizuku bridge (sh)",
+            if (shizukuOk) "installed — tap to check status" else "not installed — tap for setup guide",
+            if (shizukuOk) "OK" else "OFF",
+            if (shizukuOk) ScarletPalette.EMERALD_OK else ScarletPalette.BADGE_OFF
+        ) {
+            onClose()
+            onRunCommand(if (shizukuOk) "sh status" else "sh setup")
+        }
+
+        addSection("// WORKSPACE")
+        addOptionRow("diagnostics & stats", "live ASCII dashboard & Blood self-test", "OPEN", ScarletPalette.TEXT_MAIN) {
+            onClose()
+            onOpenStats()
+        }
+        addOptionRow("notes", "list & edit saved scratch notes", "OPEN", ScarletPalette.TEXT_MAIN) {
+            onClose()
+            onRunCommand("notes")
+        }
+        addOptionRow("scripts", "list & run saved .scar scripts", "LIST", ScarletPalette.TEXT_MAIN) {
+            onClose()
+            onRunCommand("script list")
+        }
+        addOptionRow("files", "browse local files & downloads", "OPEN", ScarletPalette.TEXT_MAIN) {
+            onClose()
+            onRunCommand("files")
         }
     }
 
@@ -392,8 +427,8 @@ class ScarletConfigView(
             onOpenChangelog()
         }
 
-        addOptionRow("onboarding wizard", "review permissions & setup checklist", "SETUP", ScarletPalette.TEXT_MAIN) { onOpenSetup() }
-        addOptionRow("scarlet hacker keyboard", "enable system-wide IME in Android settings", "ENABLE", ScarletPalette.TEXT_MAIN) { actions.openImeSettings() }
+        addOptionRow("onboarding wizard (setup)", "first-run OS permission checklist", "SETUP", ScarletPalette.TEXT_MAIN) { onOpenSetup() }
+        addOptionRow("system-wide keyboard (for other apps)", "enable Scarlet IME in Android settings", "ENABLE", ScarletPalette.TEXT_MAIN) { actions.openImeSettings() }
         addOptionRow("battery optimization", "prevent OEM killing temp-unlock timers", "CHECK", ScarletPalette.TEXT_MAIN) { actions.openBatterySettings() }
         addOptionRow("export backup (SAF)", "save settings, notes, scripts & aliases", "SAVE", ScarletPalette.EMERALD_OK) {
             onClose()
@@ -414,6 +449,77 @@ class ScarletConfigView(
             gravity = Gravity.CENTER
             setTextColor(ScarletPalette.TEXT_DIM)
             setPadding(0, dp(18f), 0, dp(6f))
+        })
+    }
+
+    private fun addWorkspacePresetsRow() {
+        val card = LinearLayout(context).apply {
+            orientation = VERTICAL
+            background = ScarletPalette.boxDrawable(
+                fill = ScarletPalette.KEY_BG,
+                stroke = ScarletPalette.BORDER_DIM,
+                strokePx = dpMin1(1f),
+                radiusPx = ScarletPalette.dpF(context, 3f)
+            )
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+        }
+        val cur = prefs.lastPresetId.ifEmpty { "none" }.uppercase()
+        val top = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        top.addView(TextView(context).apply {
+            text = "presets"
+            typeface = ScarletPalette.MONO
+            textSize = 13f
+            setTextColor(ScarletPalette.TEXT_MAIN)
+        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(TextView(context).apply {
+            text = "[$cur]"
+            typeface = ScarletPalette.MONO_BOLD
+            textSize = 11f
+            setTextColor(ScarletPalette.SCARLET_BRIGHT)
+        })
+        card.addView(top)
+
+        val rows = listOf(
+            listOf("normal" to "NORMAL", "comm" to "COMM", "dev" to "DEV (KB)"),
+            listOf("night" to "NIGHT", "minimal" to "MINIMAL")
+        )
+        for (items in rows) {
+            val chipRow = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                setPadding(0, dp(7f), 0, 0)
+            }
+            for ((i, pair) in items.withIndex()) {
+                val (id, label) = pair
+                val active = (prefs.lastPresetId == id)
+                chipRow.addView(TextView(context).apply {
+                    text = if (active) "$label*" else label
+                    typeface = ScarletPalette.MONO_BOLD
+                    textSize = 10.5f
+                    gravity = Gravity.CENTER
+                    setTextColor(if (active) ScarletPalette.SCARLET_BRIGHT else ScarletPalette.TEXT_MAIN)
+                    background = ScarletPalette.boxDrawable(
+                        fill = if (active) ScarletPalette.KEY_PRESSED else ScarletPalette.BLACK,
+                        stroke = if (active) ScarletPalette.CRIMSON else ScarletPalette.BORDER_DIM,
+                        strokePx = dpMin1(1f),
+                        radiusPx = ScarletPalette.dpF(context, 3f)
+                    )
+                    setPadding(dp(4f), dp(6f), dp(4f), dp(6f))
+                    setOnClickListener {
+                        if (prefs.hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        onApplyPreset(id)
+                        rebuild()
+                    }
+                }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = if (i < items.lastIndex) dp(5f) else 0
+                })
+            }
+            card.addView(chipRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+        listContainer.addView(card, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8f)
         })
     }
 

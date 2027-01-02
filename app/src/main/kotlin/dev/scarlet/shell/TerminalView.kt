@@ -22,7 +22,6 @@ import android.widget.TextView
  * v0.0.3 Big UI Upgrades integrated cleanly:
  * - #2 Multi-session `[1][2]` micro-tab strip (VISIBLE ONLY when >= 2 sessions open!)
  * - #3 Live theme switching (`blood`/`crimson`/`ember`/`sunlight`/`hud`) + font scale
- * - #4 Left-edge swipe trigger for Termux-style drawer
  * - #5 Opt-in live inline preview bar (`= 240*1.18 -> 283.2` / fuzzy app / command match)
  * - #7 Pinned single-line micro-HUD (custom note or live countdown timer)
  * - #8 Hardware `CTRL+T` new session / `CTRL+W` close session hooks
@@ -35,7 +34,7 @@ class TerminalView(
     private val onAppCompletions: (String) -> List<String> = { emptyList() },
     private val onExtraCompletions: () -> List<String> = { emptyList() },
     private val onResetInteraction: () -> Unit = {},
-    private val onOpenDrawer: () -> Unit = {},
+    private val onOpenStats: () -> Unit = {},
     private val onSessionShortcut: (String) -> Unit = {}, // "new", "next", "prev", "close", "clear <1..5>", "<1..5>"
     private val onScrollbackCleared: () -> Unit = {},
     private val onPinchFontStep: (Int) -> Unit = {},
@@ -119,8 +118,6 @@ class TerminalView(
 
     private var cursorOn = true
     private var currentTime = "00:00"
-    private var edgeStartX = -1f
-    private var edgeTriggered = false
     private var swipeStartX = -1f
     private var swipeStartY = -1f
     private var swipeMultiTouch = false
@@ -170,9 +167,9 @@ class TerminalView(
         "torch", "torch on", "torch off", "flash on", "flash off",
         "config", "tab new", "tab next", "tab prev", "tab close", "tab clear", "tab clear ", "tab list",
         "theme blood", "theme crimson", "theme ember", "theme sunlight", "theme hud",
-        "note", "notes", "code ", "hud ", "hud clear", "timer ",
-        "drawer", "preset", "preset list", "preset normal", "preset reset", "preset comm", "preset dev", "preset night", "preset minimal",
-        "pin", "pin list", "pin add ", "pin rm ", "pin clear", "setup", "stats", "diag",
+        "note", "notes", "hud ", "hud clear", "timer ",
+        "preset", "preset list", "preset normal", "preset reset", "preset comm", "preset dev", "preset night", "preset minimal",
+        "setup", "stats", "diag",
         "sysinfo", "si", "lock", "locklen ", "relock ",
         "clear", "cls", "help", "commands", "cmds", "man ", "cmd", "cmd ls", "cmd cats", "cmd cat ", "cmd add ", "cmd rm ", "cmd run ",
         "cmd seed comm", "cmd seed fin", "cmd seed nav", "cmd seed dev", "cmd seed edu", "cmd seed work", "cmd seed util", "cmd seed all", "cmd --help",
@@ -222,10 +219,10 @@ class TerminalView(
             textSize = 11.5f
             setPadding(0, 0, dp(10f), 0)
             setTextColor(ScarletPalette.SCARLET_BRIGHT)
-            contentDescription = "Scarlet header. Tap to open drawer."
+            contentDescription = "Scarlet header. Tap to open stats."
             setOnClickListener {
                 onResetInteraction()
-                onOpenDrawer()
+                onOpenStats()
             }
         }
         telemetryRight = TextView(context).apply {
@@ -599,7 +596,7 @@ class TerminalView(
                     "CTRL+t" -> onSessionShortcut("new")
                     "CTRL+w" -> onSessionShortcut("close")
                     "CTRL+n" -> onSessionShortcut("next")
-                    "CTRL+d" -> onOpenDrawer()
+                    "CTRL+d" -> onOpenConfig()
                     "TAB" -> handleTabComplete()
                 }
             }
@@ -611,68 +608,11 @@ class TerminalView(
         rebuildBottomBar()
     }
 
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        val edgeZone = dp(24f).toFloat()
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                if (ev.x <= edgeZone && ev.y < height - imeView.height) {
-                    edgeStartX = ev.x
-                    edgeTriggered = false
-                } else {
-                    edgeStartX = -1f
-                }
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (edgeStartX >= 0f && !edgeTriggered && (ev.x - edgeStartX) > dp(42f)) {
-                    edgeTriggered = true
-                    onOpenDrawer()
-                    return true
-                }
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                edgeStartX = -1f
-                edgeTriggered = false
-            }
-        }
-        return super.onInterceptTouchEvent(ev)
-    }
-
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        super.onLayout(changed, l, t, r, b)
-        // Reserve upper-left edge strip so Termux drawer swipe coexists with Android gesture back!
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            val stripW = dp(24f)
-            val stripH = (height * 0.45f).toInt().coerceAtLeast(dp(160f))
-            val stripTop = (height * 0.15f).toInt()
-            systemGestureExclusionRects = listOf(android.graphics.Rect(0, stripTop, stripW, stripTop + stripH))
-        }
-    }
-
     fun exportSession(): SessionState = SessionState(
         lines = lines.toMutableList(),
         input = currentInput.toString(),
         cursorIndex = cursorIndex
     )
-
-    /** Lightweight read-only session summary for the drawer (privacy-redacted, max 24 chars). */
-    fun sessionSummary(): Pair<Int, String> = summarizeSessionLines(lines)
-
-    companion object {
-        private val SENSITIVE_PREFIXES = listOf("pass ", "pay ", "reply ", "lock ", "unlock ")
-
-        fun summarizeSessionLines(sessionLines: List<LogLine>): Pair<Int, String> {
-            val count = sessionLines.size
-            val lastCmd = sessionLines.asReversed().firstOrNull { it.isCmd && it.text.isNotBlank() }?.text?.trim()
-            val candidate = lastCmd ?: sessionLines.asReversed().firstOrNull { it.text.isNotBlank() }?.text?.trim()
-            if (candidate.isNullOrBlank()) return count to "idle"
-            val low = candidate.lowercase(java.util.Locale.ROOT)
-            val isSensitive = SENSITIVE_PREFIXES.any { low.startsWith(it) || low.contains(" $it") } ||
-                low.contains("challenge") ||
-                low.contains("locklen")
-            val safe = if (isSensitive) "[redacted]" else candidate.replace(Regex("\\s+"), " ").take(24)
-            return count to safe
-        }
-    }
 
     fun loadSession(state: SessionState) {
         lines.clear()
@@ -804,7 +744,6 @@ class TerminalView(
             listOf(
                 Triple("CONFIG", ScarletPalette.TEXT_BODY) { onOpenConfig() },
                 Triple("GUIDE", ScarletPalette.TEXT_BODY) { onOpenGuide() },
-                Triple("DRAWER", ScarletPalette.TEXT_BODY) { onOpenDrawer() },
                 Triple("LOCK", ScarletPalette.SCARLET_BRIGHT) { onLockNow() },
                 Triple(kbLabel, ScarletPalette.TEXT_MUTED) { toggleKeyboard() }
             )
@@ -1333,7 +1272,7 @@ class TerminalView(
             "CTRL+t" -> onSessionShortcut("new")
             "CTRL+w" -> onSessionShortcut("close")
             "CTRL+n" -> onSessionShortcut("next")
-            "CTRL+d" -> onOpenDrawer()
+            "CTRL+d" -> onOpenConfig()
             "TAB" -> handleTabComplete()
         }
     }

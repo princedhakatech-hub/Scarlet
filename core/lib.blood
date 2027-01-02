@@ -197,7 +197,7 @@ fn pack_prefixed(action: u64, prefix: [u8], src: [u8], mut out: [u8]) -> u64 {
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.39", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.40", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.

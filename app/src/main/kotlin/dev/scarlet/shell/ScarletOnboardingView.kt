@@ -11,9 +11,12 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * Big UI Upgrade #9: Interactive 4-Step Terminal Onboarding Wizard (`setup`).
- * Probes real Android system states: Default Home, Scarlet Hacker IME enabled,
- * `Install unknown apps` (for in-app updates), and lock length / auto-relock policy.
+ * Interactive 3-Step Terminal Onboarding Wizard (`setup`).
+ * Probes real Android system states: Default Home, System-wide Scarlet IME enabled,
+ * and `Install unknown apps` (for in-app updates).
+ *
+ * Security invariant: lock strength & auto-relock policy are NOT editable here —
+ * they live exclusively behind `PendingGate` in `config -> [LOCK]`.
  */
 class ScarletOnboardingView(
     context: Context,
@@ -98,23 +101,14 @@ class ScarletOnboardingView(
                 )
             }
         }
-        addStep(4, "Lock string length: ${prefs.challengeLength} chars", "CYCLE") {
-            val lengths = listOf(16, 24, 32, 48, 64)
-            val idx = lengths.indexOfFirst { it >= prefs.challengeLength }
-            val next = if (idx < 0 || lengths[idx] == prefs.challengeLength) {
-                lengths[(idx + 1) % lengths.size]
-            } else {
-                lengths[idx]
-            }
-            prefs.challengeLength = next
-            prefs.regenerateChallenge()
-            refresh()
-        }
-        addStep(5, "Auto-relock policy: ${prefs.relockPolicy.uppercase()}", "CYCLE") {
-            val policies = listOf("screen", "5m", "15m", "30m", "off")
-            prefs.relockPolicy = policies[(policies.indexOf(prefs.relockPolicy) + 1) % policies.size]
-            refresh()
-        }
+
+        listContainer.addView(TextView(context).apply {
+            text = "lock strength & auto-relock policy live in config -> [LOCK] (protected by unlock string)"
+            typeface = ScarletPalette.MONO
+            textSize = 11f
+            setTextColor(ScarletPalette.TEXT_DIM)
+            setPadding(dp(2f), dp(10f), dp(2f), dp(2f))
+        })
 
         val doneBtn = TextView(context).apply {
             text = "[ ENTER SCARLET SHELL ]"

@@ -68,14 +68,8 @@ class ScarletPrefs(context: Context) {
         private const val KEY_CMD_TIMESTAMPS = "cmd_timestamps"
         private const val KEY_PRISM_BG = "prism_bg"
         private const val KEY_LAST_PRESET = "last_preset"
-        private const val KEY_PINNED_DRAWER_CMDS_JSON = "pinned_drawer_cmds_json"
 
         val VALID_PRESETS: Set<String> = setOf("normal", "comm", "dev", "night", "minimal", "")
-        const val MAX_PINNED_DRAWER_CMDS = 6
-        const val MAX_PINNED_CMD_LEN = 48
-        val DEFAULT_PINNED_DRAWER_CMDS: List<String> = listOf(
-            "msgs", "df", "copy last", "contact list", "allow-temp list", "cmd ls"
-        )
 
         val PROMPT_PRESETS: List<String> = listOf(">", "$", "₹", "#", "λ", "»", "→", "€", "⚡", "🩸")
 
@@ -272,36 +266,6 @@ class ScarletPrefs(context: Context) {
             prefs.edit().putString(KEY_LAST_PRESET, if (clean in VALID_PRESETS) clean else "").apply()
         }
 
-    fun getPinnedDrawerCommands(): MutableList<String> {
-        val raw = safeString(KEY_PINNED_DRAWER_CMDS_JSON, "")
-        if (raw.isBlank()) return mutableListOf()
-        return runCatching {
-            val arr = JSONArray(raw)
-            val out = mutableListOf<String>()
-            for (i in 0 until arr.length()) {
-                val cmd = arr.optString(i, "").trim().replace(Regex("[\\r\\n]+"), " ")
-                if (cmd.isNotEmpty() && cmd.length <= MAX_PINNED_CMD_LEN && cmd !in out) {
-                    out.add(cmd)
-                    if (out.size >= MAX_PINNED_DRAWER_CMDS) break
-                }
-            }
-            out
-        }.getOrElse { mutableListOf() }
-    }
-
-    fun savePinnedDrawerCommands(items: List<String>) {
-        val arr = JSONArray()
-        val seen = mutableSetOf<String>()
-        for (raw in items) {
-            val cmd = raw.trim().replace(Regex("[\\r\\n]+"), " ")
-            if (cmd.isNotEmpty() && cmd.length <= MAX_PINNED_CMD_LEN && seen.add(cmd)) {
-                arr.put(cmd)
-                if (seen.size >= MAX_PINNED_DRAWER_CMDS) break
-            }
-        }
-        prefs.edit().putString(KEY_PINNED_DRAWER_CMDS_JSON, arr.toString()).apply()
-    }
-
     fun getGatedPackages(): MutableSet<String> {
         if (!prefs.contains(KEY_GATED_PACKAGES_JSON)) {
             return DEFAULT_GATED_PACKAGES.toMutableSet()
@@ -359,21 +323,6 @@ class ScarletPrefs(context: Context) {
         val obj = org.json.JSONObject()
         for ((k, v) in map) obj.put(k, v)
         prefs.edit().putString(key, obj.toString()).apply()
-    }
-
-    fun exportConfigJson(): String {
-        val obj = org.json.JSONObject()
-        obj.put("theme", themeId)
-        obj.put("font_scale", fontScale)
-        obj.put("kb_mode", keyboardMode)
-        obj.put("locklen", challengeLength)
-        obj.put("relock", relockPolicy)
-        obj.put("preview_bar", previewBarEnabled)
-        obj.put("zen", zenMode)
-        obj.put("haptics", hapticsEnabled)
-        obj.put("vol_ctrl", volCtrlEnabled)
-        obj.put("unlock_count", unlockCount)
-        return obj.toString(2)
     }
 
     var updateETag: String

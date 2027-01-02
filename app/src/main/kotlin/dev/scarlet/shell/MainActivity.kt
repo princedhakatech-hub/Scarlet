@@ -36,7 +36,6 @@ class MainActivity : Activity() {
     private lateinit var editorView: ScarletEditorView
     private lateinit var onboardingView: ScarletOnboardingView
     private lateinit var dashboardView: ScarletDashboardView
-    private lateinit var drawerView: ScarletDrawerView
     private lateinit var qrView: ScarletQrOverlayView
 
     private val handler = Handler(Looper.getMainLooper())
@@ -103,7 +102,6 @@ class MainActivity : Activity() {
     private var availableUpdateHtmlUrl: String? = null
     private var postUpdateHideTask: Runnable? = null
     private var postUpdateExpiresAtMs: Long = 0L
-    private var lastSpeedLabel: String = "↓0B/s"
     private var pendingInstallAfterPerm = false
     private var backCallback: OnBackInvokedCallback? = null
 
@@ -235,7 +233,7 @@ class MainActivity : Activity() {
                 clearPendingMatches()
                 historyCursor = history.size
             },
-            onOpenDrawer = { openDrawer() },
+            onOpenStats = { openDashboard() },
             onSessionShortcut = { action -> handleTabCommand(action) },
             onScrollbackCleared = { persistScrollback() },
             onPinchFontStep = { delta ->
@@ -265,7 +263,7 @@ class MainActivity : Activity() {
                 terminalView.showPostUpdateBanner(null)
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.39"
+                }.getOrNull() ?: "0.0.40"
                 openReleaseChangelog(targetTag = "v$curVer")
             },
             onDismissPostUpdate = {
@@ -314,7 +312,7 @@ class MainActivity : Activity() {
             onOpenChangelog = {
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.38"
+                }.getOrNull() ?: "0.0.40"
                 val tag = availableUpdateTag ?: "v$curVer"
                 val url = if (availableUpdateTag != null) availableUpdateHtmlUrl else null
                 openReleaseChangelog(targetTag = tag, candidateUrl = url)
@@ -336,6 +334,8 @@ class MainActivity : Activity() {
             },
             onSoundPreview = { soundEngine.playKey(ScarletSoundEngine.KEY_ENTER, forcePreview = true) },
             onRunCommand = { cmd -> executeCommand(cmd) },
+            onApplyPreset = { id -> applyPreset(id) },
+            onOpenStats = { openDashboard() },
             recipeCountProvider = { recipes.allIds().size },
             onClose = { closeOverlays() }
         ).apply { visibility = View.GONE }
@@ -364,28 +364,6 @@ class MainActivity : Activity() {
             onClose = { closeOverlays() }
         ).apply { visibility = View.GONE }
 
-        drawerView = ScarletDrawerView(
-            context = this,
-            onSelectSession = { idx -> switchToSession(idx) },
-            onNewSession = { handleTabCommand("new") },
-            onClearSession = { idx -> clearSessionAt(idx) },
-            onCloseSession = { idx -> closeSessionAt(idx) },
-            onApplyPreset = { id -> applyPreset(id) },
-            onOpenNote = { name -> openEditor(name) },
-            onOpenConfig = { openConfig() },
-            onOpenStats = { openDashboard() },
-            onOpenGuide = { handleCommandsGuide("") },
-            onOpenChangelog = { handleUpdateLogCommand() },
-            onInstallUpdate = {
-                if (availableUpdateTag != null) {
-                    startInAppUpdate(checkOnly = false, bypassCache = false, skipConfirm = true)
-                }
-            },
-            onLockNow = { engageLock() },
-            onRunCommand = { cmd -> executeCommand(cmd) },
-            onDismiss = {}
-        ).apply { visibility = View.GONE }
-
         qrView = ScarletQrOverlayView(
             context = this,
             onClose = { closeOverlays() }
@@ -400,7 +378,6 @@ class MainActivity : Activity() {
         root.addView(onboardingView, full)
         root.addView(dashboardView, full)
         root.addView(qrView, full)
-        root.addView(drawerView, full)
         root.addView(lockView, full)
 
         setContentView(root)
@@ -410,7 +387,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.39"
+        }.getOrNull() ?: "0.0.40"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -423,7 +400,7 @@ class MainActivity : Activity() {
             showPostUpdateBannerTimed("v$verName")
         }
         prefs.lastInstalledVersion = verName
-        terminalView.appendOutput("type `commands` (or `help`) • `config` • swipe left-edge for drawer")
+        terminalView.appendOutput("type `commands` • `config` • tap header for stats")
 
         if (prefs.isLocked) {
             showLockScreen()
@@ -815,15 +792,13 @@ class MainActivity : Activity() {
     }
 
     private fun hasOpenOverlay(): Boolean =
-        drawerView.isDrawerOpen() ||
-            configView.visibility == View.VISIBLE ||
+        configView.visibility == View.VISIBLE ||
             editorView.visibility == View.VISIBLE ||
             onboardingView.visibility == View.VISIBLE ||
             dashboardView.visibility == View.VISIBLE ||
             qrView.visibility == View.VISIBLE
 
     private fun closeOverlays() {
-        drawerView.dismissAnimated()
         configView.visibility = View.GONE
         editorView.visibility = View.GONE
         onboardingView.visibility = View.GONE
@@ -858,95 +833,6 @@ class MainActivity : Activity() {
         closeOverlays()
         dashboardView.refresh()
         dashboardView.visibility = View.VISIBLE
-    }
-
-    private fun openDrawer() {
-        if (isLockVisible()) return
-        val now = System.currentTimeMillis()
-        val tempMap = prefs.getTempUnlocks().filterValues { it > now }
-        val nearestRemMs = tempMap.values.minOrNull()?.let { (it - now).coerceAtLeast(0L) } ?: 0L
-        val nearestCountdown = if (nearestRemMs > 0L) {
-            val sec = nearestRemMs / 1000L
-            String.format(Locale.US, "%02d:%02d", sec / 60L, sec % 60L)
-        } else ""
-
-        val sessionItems = sessions.indices.map { i ->
-            val (lineCount, preview) = if (i == activeSessionIdx) {
-                terminalView.sessionSummary()
-            } else {
-                TerminalView.summarizeSessionLines(sessions[i].lines)
-            }
-            DrawerSessionItem(
-                index = i,
-                active = (i == activeSessionIdx),
-                lineCount = lineCount,
-                preview = preview
-            )
-        }
-
-        val allNotes = notes.listNotes()
-        val allScripts = scripts.listScripts()
-        val userPins = prefs.getPinnedDrawerCommands()
-        val pins = if (userPins.isNotEmpty()) userPins else ScarletPrefs.DEFAULT_PINNED_DRAWER_CMDS
-        val verName = runCatching {
-            packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.38"
-
-        val snap = DrawerSnapshot(
-            versionName = verName,
-            batteryPct = actions.batteryPercent(),
-            charging = actions.isCharging(),
-            netLabel = actions.networkLabel(),
-            netSpeed = lastSpeedLabel,
-            freeRamGb = actions.freeRamGb(),
-            audioBadge = actions.audioOutputBadge(),
-            ringerBadge = actions.ringerBadge(),
-            hotspotOn = actions.isHotspotOn(),
-            wiredOn = actions.wiredHeadsetConnected(),
-            availableUpdateTag = availableUpdateTag,
-            activePresetId = prefs.lastPresetId,
-            sessions = sessionItems,
-            pinnedCommands = pins,
-            tempUnlockCount = tempMap.size,
-            nearestTempCountdown = nearestCountdown,
-            gatedCount = actions.countGatedInstalled(prefs.getGatedPackages(), prefs.autoGateGames),
-            notifEnabled = ScarletNotifService.isEnabled(this),
-            usageEnabled = actions.hasUsageAccess(),
-            termuxInstalled = actions.isTermuxInstalled(),
-            shizukuInstalled = ScarletShizuku.isInstalled(this),
-            noteCount = allNotes.size,
-            noteNames = allNotes.take(8),
-            scriptCount = allScripts.size,
-            scriptNames = allScripts.take(5),
-            recipeCount = recipes.allIds().size
-        )
-        drawerView.showAnimated(snap)
-    }
-
-    private fun clearSessionAt(idx: Int) {
-        if (idx !in sessions.indices) return
-        if (idx == activeSessionIdx) {
-            historyCursor = history.size
-            terminalView.clearLog()
-            terminalView.appendOutput("[ok] cleared session ${idx + 1} scrollback")
-        } else {
-            sessions[idx] = TerminalView.SessionState()
-            terminalView.appendOutput("[ok] cleared session ${idx + 1} scrollback")
-        }
-    }
-
-    private fun closeSessionAt(idx: Int) {
-        if (sessions.size <= 1 || idx !in sessions.indices) return
-        if (idx == activeSessionIdx) {
-            sessions.removeAt(idx)
-            activeSessionIdx = activeSessionIdx.coerceAtMost(sessions.lastIndex)
-            terminalView.loadSession(sessions[activeSessionIdx])
-        } else {
-            sessions.removeAt(idx)
-            if (idx < activeSessionIdx) activeSessionIdx--
-        }
-        terminalView.updateTabStrip(sessions.size, activeSessionIdx)
-        terminalView.appendOutput("[ok] closed session ${idx + 1} (${sessions.size} remaining)")
     }
 
     private fun applyPreset(rawId: String) {
@@ -1036,89 +922,6 @@ class MainActivity : Activity() {
         applyPreset(clean)
     }
 
-    private fun handlePinCommand(arg: String) {
-        val trimmed = arg.trim()
-        val low = trimmed.lowercase(Locale.ROOT)
-        val current = prefs.getPinnedDrawerCommands()
-        when {
-            trimmed.isEmpty() || low == "list" -> {
-                if (current.isEmpty()) {
-                    terminalView.appendOutput(
-                        "pinned drawer commands (using defaults — max ${ScarletPrefs.MAX_PINNED_DRAWER_CMDS}):\n" +
-                            ScarletPrefs.DEFAULT_PINNED_DRAWER_CMDS.withIndex().joinToString("\n") { "  [${it.index + 1}] ${it.value}" } +
-                            "\nusage: pin add <cmd> | pin rm <n|cmd> | pin clear"
-                    )
-                } else {
-                    terminalView.appendOutput(
-                        "pinned drawer commands (${current.size}/${ScarletPrefs.MAX_PINNED_DRAWER_CMDS}):\n" +
-                            current.withIndex().joinToString("\n") { "  [${it.index + 1}] ${it.value}" }
-                    )
-                }
-            }
-            low == "clear" -> {
-                prefs.savePinnedDrawerCommands(emptyList())
-                terminalView.appendOutput("[ok] cleared pinned commands (drawer reverts to safe defaults)")
-            }
-            low.startsWith("add ") -> {
-                val cmd = trimmed.substring(4).trim()
-                if (cmd.isEmpty() || cmd.length > ScarletPrefs.MAX_PINNED_CMD_LEN) {
-                    terminalView.appendDiagnostic(
-                        ScarletDiagnostics.format(
-                            ScarletDiagnostics.diagnoseInvalidArg(
-                                rawLine = "pin add $cmd",
-                                badTok = cmd.ifEmpty { "<empty>" },
-                                why = "pinned command must be 1..${ScarletPrefs.MAX_PINNED_CMD_LEN} chars.",
-                                hint = "example: pin add msgs wa"
-                            )
-                        )
-                    )
-                    return
-                }
-                if (current.size >= ScarletPrefs.MAX_PINNED_DRAWER_CMDS) {
-                    terminalView.appendOutput("[err] max ${ScarletPrefs.MAX_PINNED_DRAWER_CMDS} pinned commands — run `pin rm <n>` first")
-                    return
-                }
-                if (cmd in current) {
-                    terminalView.appendOutput("[ok] already pinned: $cmd")
-                    return
-                }
-                current.add(cmd)
-                prefs.savePinnedDrawerCommands(current)
-                terminalView.appendOutput("[ok] pinned [${current.size}]: $cmd")
-            }
-            low.startsWith("rm ") -> {
-                val target = trimmed.substring(3).trim()
-                val idx = target.toIntOrNull()?.minus(1)
-                val removed = when {
-                    idx != null && idx in current.indices -> current.removeAt(idx)
-                    else -> {
-                        val pos = current.indexOfFirst { it.equals(target, ignoreCase = true) }
-                        if (pos >= 0) current.removeAt(pos) else null
-                    }
-                }
-                if (removed == null) {
-                    terminalView.appendDiagnostic(
-                        ScarletDiagnostics.format(
-                            ScarletDiagnostics.diagnoseStaleIndex("pin rm $target", target, "pin list")
-                        )
-                    )
-                } else {
-                    prefs.savePinnedDrawerCommands(current)
-                    terminalView.appendOutput("[ok] unpinned: $removed")
-                }
-            }
-            else -> {
-                terminalView.appendDiagnostic(
-                    ScarletDiagnostics.format(
-                        ScarletDiagnostics.diagnoseUnknownSubcommand(
-                            "pin $trimmed", "pin", trimmed.substringBefore(' '), listOf("list", "add", "rm", "clear")
-                        )
-                    )
-                )
-            }
-        }
-    }
-
     private fun maybeAutoRelockByTimeout() {
         if (prefs.isLocked) return
         val timeoutMs = when (prefs.relockPolicy) {
@@ -1174,7 +977,6 @@ class MainActivity : Activity() {
         val net = actions.networkLabel()
         val (rxBps, txBps) = actions.sampleNetSpeed()
         val speed = actions.formatCompactSpeed(rxBps, txBps, online = (net != "OFF"))
-        lastSpeedLabel = speed
         val audio = actions.audioOutputBadge()
         val ringer = actions.ringerBadge()
         val hotspotOn = actions.isHotspotOn()
@@ -1521,11 +1323,6 @@ class MainActivity : Activity() {
         if (lowCmd == "preset" || lowCmd.startsWith("preset ")) {
             val arg = if (trimmed.contains(' ')) trimmed.substringAfter(' ').trim() else ""
             handlePresetCommand(arg)
-            return
-        }
-        if (lowCmd == "pin" || lowCmd.startsWith("pin ")) {
-            val arg = if (trimmed.contains(' ')) trimmed.substringAfter(' ').trim() else ""
-            handlePinCommand(arg)
             return
         }
         if (lowCmd == "copy" || lowCmd.startsWith("copy ")) {
@@ -1942,7 +1739,7 @@ class MainActivity : Activity() {
             }
             ScarletNative.ACTION_SETUP -> showOnboarding()
             ScarletNative.ACTION_STATS -> openDashboard()
-            ScarletNative.ACTION_DRAWER -> openDrawer()
+            ScarletNative.ACTION_DRAWER -> terminalView.appendOutput("drawer removed in v0.0.40 — use CONFIG, GUIDE, or `commands`")
             ScarletNative.ACTION_ALIAS -> handleAliasCommand(trimmed, res.message)
             ScarletNative.ACTION_MACRO -> handleMacroCommand(trimmed, res.message)
             ScarletNative.ACTION_WEB -> {
@@ -3369,7 +3166,7 @@ class MainActivity : Activity() {
     private fun openReleaseChangelog(targetTag: String? = null, candidateUrl: String? = null) {
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.39"
+        }.getOrNull() ?: "0.0.40"
         val url = ScarletUpdater.validateReleaseUrl(candidateUrl, targetTag ?: "v$curVer")
         if (url == null) {
             terminalView.appendOutput("[err] invalid release changelog URL")
@@ -3388,7 +3185,7 @@ class MainActivity : Activity() {
         val cached = ScarletUpdater.cachedReleaseSummary(prefs)
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.39"
+        }.getOrNull() ?: "0.0.40"
         if (cached != null) {
             val (tag, bullets, url) = cached
             terminalView.appendOutput("release notes ($tag):")
