@@ -1075,15 +1075,15 @@ class SystemActions(private val context: Context) {
         return rxRate to txRate
     }
 
-    fun formatCompactSpeed(rxBps: Long, txBps: Long): String {
-        val peak = maxOf(rxBps, txBps)
-        if (peak < 512L) return ""
+    fun formatCompactSpeed(rxBps: Long, txBps: Long, online: Boolean = true): String {
+        if (!online) return ""
         val isDown = rxBps >= txBps
         val arrow = if (isDown) "↓" else "↑"
-        val bps = if (isDown) rxBps else txBps
+        val bps = (if (isDown) rxBps else txBps).coerceAtLeast(0L)
         return when {
             bps >= 1024L * 1024L -> String.format(Locale.US, "%s%.1fM/s", arrow, bps / (1024.0 * 1024.0))
-            else -> String.format(Locale.US, "%s%dK/s", arrow, (bps / 1024L).coerceAtLeast(1L))
+            bps >= 1024L -> String.format(Locale.US, "%s%dK/s", arrow, bps / 1024L)
+            else -> String.format(Locale.US, "%s%dB/s", arrow, bps)
         }
     }
 

@@ -362,7 +362,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.24"
+        }.getOrNull() ?: "0.0.25"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -780,7 +780,7 @@ class MainActivity : Activity() {
         val charging = actions.isCharging()
         val net = actions.networkLabel()
         val (rxBps, txBps) = actions.sampleNetSpeed()
-        val speed = actions.formatCompactSpeed(rxBps, txBps)
+        val speed = actions.formatCompactSpeed(rxBps, txBps, online = (net != "OFF"))
         val audio = actions.audioOutputBadge()
         val ringer = actions.ringerBadge()
         lockView.updateStatus(t, bat, charging, net, audio)

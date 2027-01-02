@@ -1,10 +1,6 @@
-# SCARLET v0.0.24 — Phase 3: Keyboard, Drawer & Dashboard Polish
+# SCARLET v0.0.25 — Option C Path Header, Steady Net Speed & QA Fixes
 
-- **Scarlet Hacker Keyboard (`ScarletImeView`):**
-  - Brighter, daylight-readable `,` and `.` keys (`TEXT_MAIN` at `16dp`).
-  - Balanced `|`, `/`, `>`, and hide (`⌄`) glyph sizing (`12.5dp`, `TEXT_BODY`).
-  - Calm platinum-ash function keys (`ESC`, `TAB`, `CTRL`, `SYM`, `SHFT`, `BKSP`) framing crisp glowing scarlet letters.
-  - Rich filled crimson glow (`KEY_ACCENT_BG`) when `SHFT`, `CAPS`, `CTRL`, or `SYM` is armed, plus softened `3.5dp` key radius matching the new Control Center cards.
-- **Slide-Out Drawer (`ScarletDrawerView`):** Color-coded telemetry (`EMERALD_OK` / `TEXT_ERR`), bordered active session highlight, and new `// QUICK TOOLS` section (`[ALIASES]`, `[TEMP]`, `[DF]`, `[CLEAR]`).
-- **Diagnostics Dashboard (`ScarletDashboardView`):** Split-Complementary colorized rows, `█░` block bars matching `df`, and clickable footer actions (`[REFRESH]`, `[STORAGE (DF)]`, `[CLEAN CACHE]`).
-- Completes the full 3-phase UI Overhaul (`v0.0.21/22` → `v0.0.23` → `v0.0.24`), all verified live on vivo V2240!
+- **Option C Linux/Termux Path Header (`TerminalView`):** Replaced static `SCARLET / shell` with two-tone **`scarlet:~`** (crimson brand + dim `:` + emerald path). Dynamically shifts to **`scarlet:~/s2`**..**`~/s5`** across sessions, **`scarlet:~/code`** in CODE mode, **`PS scarlet:~`** in `hud` theme, and amber **`[FB]`** on fallback. Tapping the left header safely opens the **Drawer** (zero Home Settings bypass).
+- **Always-Visible Steady Network Traffic (`SystemActions` + `MainActivity`):** Removed the `peak < 512L` cutoff that caused `↓7K/s` to flicker and disappear when idle. When online, the top bar now shows a steady readout (`↓0B/s`, `↓420B/s`, `↓7K/s`, `↓1.2M/s`, or `↑...`) right next to `WIFI` / `CELL`.
+- **Dashboard Bug Fix (`ScarletDashboardView`):** Fixed the `ram used` row (which previously showed available RAM instead of used RAM and wrapped `free` onto a second line) to show accurate **`used/totalG`** on one clean line, and trimmed the duplicate parenthetical version echo on `selftest` so it stays on one line too.
+- **Full QA Audit Verified:** `blood check` clean, `64/64` Blood actions, `7/7` `@export`, `9/9` JNI `external fun`, `0` forbidden permissions, `0` unguarded Home Settings exits, `0` crashes/ANRs on vivo V2240.

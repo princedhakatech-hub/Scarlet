@@ -69,6 +69,7 @@ class TerminalView(
     private var cursorIndex = 0
     private var isCodeMode = false
     private var isFallbackMode = false
+    private var activeTabIdx = 0
     private var customHint: String? = null
     private var zenMode = false
     private var previewEnabled = true
@@ -197,10 +198,16 @@ class TerminalView(
             contentDescription = "Scarlet terminal status bar."
         }
         telemetryLeft = TextView(context).apply {
-            text = "SCARLET / shell"
+            text = "scarlet:~"
             typeface = ScarletPalette.MONO_BOLD
             textSize = 11.5f
+            setPadding(0, 0, dp(10f), 0)
             setTextColor(ScarletPalette.SCARLET_BRIGHT)
+            contentDescription = "Scarlet header. Tap to open drawer."
+            setOnClickListener {
+                onResetInteraction()
+                onOpenDrawer()
+            }
         }
         telemetryRight = TextView(context).apply {
             text = "--% · OFF · --:--"
@@ -549,6 +556,8 @@ class TerminalView(
     }
 
     fun updateTabStrip(count: Int, activeIndex: Int) {
+        activeTabIdx = activeIndex.coerceAtLeast(0)
+        refreshTelemetryLeft()
         if (count < 2) {
             tabBarRow.visibility = View.GONE
             tabDivider.visibility = View.GONE
@@ -861,10 +870,35 @@ class TerminalView(
     }
 
     private fun refreshTelemetryLeft() {
-        val modeTag = if (isCodeMode) "code" else "shell"
-        val prefix = if (ScarletPalette.isHudTheme) "PS scarlet" else "SCARLET / $modeTag"
-        telemetryLeft.text = if (isFallbackMode) "$prefix [FB]" else prefix
-        telemetryLeft.setTextColor(if (isFallbackMode) ScarletPalette.AMBER_WARN else ScarletPalette.SCARLET_BRIGHT)
+        val sb = SpannableStringBuilder()
+        val brand = if (ScarletPalette.isHudTheme) "PS scarlet" else "scarlet"
+        val path = when {
+            isCodeMode -> "~/code"
+            activeTabIdx > 0 -> "~/s${activeTabIdx + 1}"
+            else -> "~"
+        }
+        val brandColor = if (isFallbackMode) ScarletPalette.AMBER_WARN else ScarletPalette.SCARLET_BRIGHT
+        val bs = sb.length
+        sb.append(brand)
+        sb.setSpan(ForegroundColorSpan(brandColor), bs, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sb.setSpan(StyleSpan(Typeface.BOLD), bs, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+        val cs = sb.length
+        sb.append(":")
+        sb.setSpan(ForegroundColorSpan(ScarletPalette.TEXT_DIM), cs, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+        val ps = sb.length
+        sb.append(path)
+        sb.setSpan(ForegroundColorSpan(ScarletPalette.EMERALD_OK), ps, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sb.setSpan(StyleSpan(Typeface.BOLD), ps, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+        if (isFallbackMode) {
+            val fs = sb.length
+            sb.append(" [FB]")
+            sb.setSpan(ForegroundColorSpan(ScarletPalette.AMBER_WARN), fs, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(StyleSpan(Typeface.BOLD), fs, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        telemetryLeft.text = sb
     }
 
     fun updateTelemetry(

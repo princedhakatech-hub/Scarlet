@@ -106,9 +106,9 @@ class ScarletDashboardView(
                 am.getMemoryInfo(mi)
                 val used = (mi.totalMem - mi.availMem).coerceAtLeast(0L)
                 ramRatio = if (mi.totalMem > 0L) used.toFloat() / mi.totalMem.toFloat() else 0f
-                val availGb = mi.availMem / (1024.0 * 1024.0 * 1024.0)
+                val usedGb = used / (1024.0 * 1024.0 * 1024.0)
                 val totalGb = mi.totalMem / (1024.0 * 1024.0 * 1024.0)
-                ramLabel = String.format(java.util.Locale.US, "%.1f / %.1f GB free", availGb, totalGb)
+                ramLabel = String.format(java.util.Locale.US, "%.1f/%.1fG", usedGb, totalGb)
             }
         }
         val ramBar = blockBar(ramRatio, 12)
@@ -147,7 +147,8 @@ class ScarletDashboardView(
         header("// BLOOD CORE HEALTH")
         row("status", if (nativeOk) "NATIVE ACTIVE" else "FALLBACK", if (nativeOk) ScarletPalette.EMERALD_OK else ScarletPalette.AMBER_WARN)
         row("version", ScarletNative.coreVersion, ScarletPalette.TEXT_BODY)
-        row("selftest", selfTest, if (selfTest.startsWith("[ok]")) ScarletPalette.EMERALD_OK else ScarletPalette.TEXT_ERR)
+        val selfTestShort = if (selfTest.startsWith("[ok]")) "[ok] blood self-test passed" else selfTest
+        row("selftest", selfTestShort, if (selfTest.startsWith("[ok]")) ScarletPalette.EMERALD_OK else ScarletPalette.TEXT_ERR)
         row("last trap", ScarletNative.lastTrapSummary ?: "none", ScarletPalette.TEXT_MUTED)
         sb.append('\n')
         header("// APP & ANTI-DOOMSCROLL")
