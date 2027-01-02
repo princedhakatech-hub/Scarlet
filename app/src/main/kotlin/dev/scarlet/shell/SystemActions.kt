@@ -489,15 +489,8 @@ class SystemActions(private val context: Context) {
         private val UPI_AMOUNT_REGEX = Regex("^\\d+(\\.\\d{1,2})?$")
     }
 
-    private fun isPackageInstalled(pkg: String): Boolean =
+    fun isPackageInstalled(pkg: String): Boolean =
         try { pm.getLaunchIntentForPackage(pkg) != null } catch (_: Throwable) { false }
-
-    fun isPackageInstalled(pkg: String): Boolean = try {
-        pm.getApplicationInfo(pkg, 0)
-        true
-    } catch (_: Throwable) {
-        false
-    }
 
     fun appLabelForPackage(pkg: String): String = try {
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
