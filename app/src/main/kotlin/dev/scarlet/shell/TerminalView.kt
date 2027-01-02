@@ -427,7 +427,6 @@ class TerminalView(
             setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
         }
         addView(hintRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(38f)))
-        rebuildBottomBar()
 
         // Integrated custom Scarlet Hacker Keyboard (SHELL / CODE mode) with top-right hide button
         imeView = ScarletImeView(context, object : ScarletImeView.KeyListener {
@@ -492,6 +491,7 @@ class TerminalView(
             showHideKey = true
         }
         addView(imeView, LayoutParams(LayoutParams.MATCH_PARENT, ScarletPalette.recommendedKeyboardHeightPx(context)))
+        rebuildBottomBar()
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
