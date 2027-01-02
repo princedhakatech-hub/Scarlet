@@ -17,6 +17,7 @@ class ScarletDashboardView(
     private val actions: SystemActions,
     private val notes: ScarletNotes,
     private val sessionCountProvider: () -> Int,
+    private val onRunCommand: (String) -> Unit = {},
     private val onClose: () -> Unit
 ) : LinearLayout(context) {
 
@@ -63,6 +64,30 @@ class ScarletDashboardView(
         }
         scroll.addView(bodyView)
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+
+        addView(ScarletPalette.dividerLine(context), LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
+        val footer = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(ScarletPalette.KEY_BG)
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+        }
+        listOf(
+            "REFRESH" to { refresh() },
+            "STORAGE (DF)" to { onClose(); onRunCommand("df") },
+            "CLEAN CACHE" to { onClose(); onRunCommand("storage clean") }
+        ).forEachIndexed { i, (label, act) ->
+            footer.addView(TextView(context).apply {
+                text = "[$label]"
+                typeface = ScarletPalette.MONO_BOLD
+                textSize = 10.5f
+                gravity = Gravity.CENTER
+                setTextColor(if (i == 0) ScarletPalette.EMERALD_OK else ScarletPalette.TEXT_BODY)
+                setPadding(dp(6f), dp(8f), dp(6f), dp(8f))
+                setOnClickListener { act() }
+            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }
+        addView(footer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
     fun refresh() {
@@ -70,7 +95,7 @@ class ScarletDashboardView(
         titleView.setTextColor(ScarletPalette.SCARLET_BRIGHT)
         topDivider.setBackgroundColor(ScarletPalette.BORDER_DIM)
         val bat = actions.batteryPercent()
-        val batBar = ScarletPalette.asciiBar(bat / 100f, 14)
+        val batBar = blockBar(bat / 100f, 12)
 
         var ramRatio = 0f
         var ramLabel = "?G"
@@ -86,36 +111,58 @@ class ScarletDashboardView(
                 ramLabel = String.format(java.util.Locale.US, "%.1f / %.1f GB free", availGb, totalGb)
             }
         }
-        val ramBar = ScarletPalette.asciiBar(ramRatio, 14)
+        val ramBar = blockBar(ramRatio, 12)
 
         val pkg = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
         val ver = pkg?.versionName ?: "?"
         val code = pkg?.longVersionCode ?: 0L
         val certPrefix = actions.appCertSha256().take(16)
         val selfTest = ScarletNative.selfTest()
+        val net = actions.networkLabel()
+        val nativeOk = ScarletNative.isNativeReady
 
-        bodyView.text = buildString {
-            appendLine("// SYSTEM TELEMETRY")
-            appendLine("  battery   $batBar  $bat%")
-            appendLine("  ram used  $ramBar  $ramLabel")
-            appendLine("  network   ${actions.networkLabel()}   |   uptime ${actions.uptimeLabel()}")
-            appendLine("  android   ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-            appendLine("  torch     ${if (actions.isTorchOn) "ON" else "OFF"}")
-            appendLine()
-            appendLine("// BLOOD CORE HEALTH")
-            appendLine("  status    ${if (ScarletNative.isNativeReady) "NATIVE ACTIVE" else "FALLBACK"}")
-            appendLine("  version   ${ScarletNative.coreVersion}")
-            appendLine("  selftest  $selfTest")
-            appendLine("  last trap ${ScarletNative.lastTrapSummary ?: "none"}")
-            appendLine()
-            appendLine("// APP & ANTI-DOOMSCROLL")
-            appendLine("  build     SCARLET v$ver (code $code)")
-            appendLine("  cert      $certPrefix...")
-            appendLine("  apps      ${actions.indexedAppCount()} indexed")
-            appendLine("  sessions  ${sessionCountProvider()} open   |   notes ${notes.count()} saved")
-            appendLine("  unlocks   ${prefs.unlockCount} total   |   len ${prefs.challengeLength} chars")
-            appendLine("  relock    ${prefs.relockPolicy}   |   theme ${prefs.themeId}")
+        val sb = android.text.SpannableStringBuilder()
+        fun header(t: String) {
+            val s = sb.length
+            sb.append("$t\n")
+            sb.setSpan(android.text.style.ForegroundColorSpan(ScarletPalette.SCARLET_BRIGHT), s, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), s, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        fun row(k: String, v: String, vColor: Int = ScarletPalette.TEXT_MAIN) {
+            val ks = sb.length
+            sb.append("  ${k.padEnd(10)}")
+            sb.setSpan(android.text.style.ForegroundColorSpan(ScarletPalette.TEXT_MUTED), ks, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val vs = sb.length
+            sb.append("$v\n")
+            sb.setSpan(android.text.style.ForegroundColorSpan(vColor), vs, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+
+        header("// SYSTEM TELEMETRY")
+        row("battery", "$batBar  $bat%", if (bat in 1..15) ScarletPalette.TEXT_ERR else ScarletPalette.EMERALD_OK)
+        row("ram used", "$ramBar  $ramLabel", if (ramRatio > 0.85f) ScarletPalette.AMBER_WARN else ScarletPalette.TEXT_BODY)
+        row("network", "$net   ·   uptime ${actions.uptimeLabel()}", if (net == "OFF") ScarletPalette.TEXT_ERR else ScarletPalette.EMERALD_OK)
+        row("android", "${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})", ScarletPalette.TEXT_BODY)
+        row("torch", if (actions.isTorchOn) "ON" else "OFF", if (actions.isTorchOn) ScarletPalette.AMBER_WARN else ScarletPalette.BADGE_OFF)
+        sb.append('\n')
+        header("// BLOOD CORE HEALTH")
+        row("status", if (nativeOk) "NATIVE ACTIVE" else "FALLBACK", if (nativeOk) ScarletPalette.EMERALD_OK else ScarletPalette.AMBER_WARN)
+        row("version", ScarletNative.coreVersion, ScarletPalette.TEXT_BODY)
+        row("selftest", selfTest, if (selfTest.startsWith("[ok]")) ScarletPalette.EMERALD_OK else ScarletPalette.TEXT_ERR)
+        row("last trap", ScarletNative.lastTrapSummary ?: "none", ScarletPalette.TEXT_MUTED)
+        sb.append('\n')
+        header("// APP & ANTI-DOOMSCROLL")
+        row("build", "SCARLET v$ver (code $code)")
+        row("cert", "$certPrefix...", ScarletPalette.TEXT_MUTED)
+        row("apps", "${actions.indexedAppCount()} indexed", ScarletPalette.TEXT_BODY)
+        row("sessions", "${sessionCountProvider()} open   ·   notes ${notes.count()} saved", ScarletPalette.TEXT_BODY)
+        row("unlocks", "${prefs.unlockCount} total   ·   len ${prefs.challengeLength} chars", ScarletPalette.TEXT_BODY)
+        row("relock", "${prefs.relockPolicy}   ·   theme ${prefs.themeId}", ScarletPalette.TEXT_BODY)
+        bodyView.text = sb
+    }
+
+    private fun blockBar(ratio: Float, width: Int): String {
+        val filled = (ratio.coerceIn(0f, 1f) * width).toInt().coerceIn(0, width)
+        return "[" + "█".repeat(filled) + "░".repeat(width - filled) + "]"
     }
 
     private fun dp(v: Float): Int = ScarletPalette.dp(context, v)

@@ -319,6 +319,7 @@ class MainActivity : Activity() {
             actions = actions,
             notes = notes,
             sessionCountProvider = { sessions.size },
+            onRunCommand = { cmd -> executeCommand(cmd) },
             onClose = { closeOverlays() }
         ).apply { visibility = View.GONE }
 
@@ -333,6 +334,7 @@ class MainActivity : Activity() {
             onOpenStats = { openDashboard() },
             onOpenSetup = { showOnboarding() },
             onLockNow = { engageLock() },
+            onRunCommand = { cmd -> executeCommand(cmd) },
             onDismiss = { drawerView.visibility = View.GONE }
         ).apply { visibility = View.GONE }
 
@@ -360,7 +362,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.23"
+        }.getOrNull() ?: "0.0.24"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {

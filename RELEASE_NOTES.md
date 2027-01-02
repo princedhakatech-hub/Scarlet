@@ -1,10 +1,10 @@
-# SCARLET v0.0.23 — Phase 2: 4-Tab Control Center & Full Backend Wiring
+# SCARLET v0.0.24 — Phase 3: Keyboard, Drawer & Dashboard Polish
 
-- **4-Tab OLED Control Center (`config`):** Rebuilt `ScarletConfigView` into **`[UI]` · `[LOCK]` · `[TOOLS]` · `[SYS]`** — zero endless scrolling, 2-line rows (title + subtitle), Split-Complementary semantic badge colors (`EMERALD_OK` `[ON]`/`[OK]`, muted `BADGE_OFF` `[OFF]`/`[NONE]`, crimson `[GATED]`, brushed-gold `[SETUP]`/`[TMP]`/`[UPDATE]`), and removed faint right-edge scrollbar artifact.
-- **Inline Prompt Symbol Presets:** Tap `>`, `$`, `₹`, `λ`, `&`, `#` directly inside `[UI]` tab.
-- **Live Backend Status Wiring (`[LOCK]` & `[TOOLS]`):** Shows live counts & status for **Contact Aliases**, **Dynamic Recipes**, **Termux Bridge**, **Notification Access**, **Usage Access**, **Default UPI App**, **Temp Unlocks**, **Category Quick-Gates** (`social`/`entertainment`), and **Storage (`df`)**. All weakening toggles remain gated behind `onRequireGate(...)`.
-- **Live-Phone Polish Fixes (spotted on `v0.0.22` vivo V2240 screenshots):**
-  - Reset contextual bottom bar back to `CONFIG | GUIDE | DRAWER | LOCK | HIDE KB` immediately after picking a Command Guide category.
-  - Clean 2-line Command Guide menu layout (zero awkward `padEnd` mid-word wrapping on 1080p!).
-  - Single-line startup banner (`SCARLET v0.0.23 [blood native]`).
-  - Added extra top scrollback padding so text never kisses the top hairline.
+- **Scarlet Hacker Keyboard (`ScarletImeView`):**
+  - Brighter, daylight-readable `,` and `.` keys (`TEXT_MAIN` at `16dp`).
+  - Balanced `|`, `/`, `>`, and hide (`⌄`) glyph sizing (`12.5dp`, `TEXT_BODY`).
+  - Calm platinum-ash function keys (`ESC`, `TAB`, `CTRL`, `SYM`, `SHFT`, `BKSP`) framing crisp glowing scarlet letters.
+  - Rich filled crimson glow (`KEY_ACCENT_BG`) when `SHFT`, `CAPS`, `CTRL`, or `SYM` is armed, plus softened `3.5dp` key radius matching the new Control Center cards.
+- **Slide-Out Drawer (`ScarletDrawerView`):** Color-coded telemetry (`EMERALD_OK` / `TEXT_ERR`), bordered active session highlight, and new `// QUICK TOOLS` section (`[ALIASES]`, `[TEMP]`, `[DF]`, `[CLEAR]`).
+- **Diagnostics Dashboard (`ScarletDashboardView`):** Split-Complementary colorized rows, `█░` block bars matching `df`, and clickable footer actions (`[REFRESH]`, `[STORAGE (DF)]`, `[CLEAN CACHE]`).
+- Completes the full 3-phase UI Overhaul (`v0.0.21/22` → `v0.0.23` → `v0.0.24`), all verified live on vivo V2240!

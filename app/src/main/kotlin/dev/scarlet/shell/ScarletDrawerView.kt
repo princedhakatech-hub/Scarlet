@@ -24,6 +24,7 @@ class ScarletDrawerView(
     private val onOpenStats: () -> Unit,
     private val onOpenSetup: () -> Unit,
     private val onLockNow: () -> Unit,
+    private val onRunCommand: (String) -> Unit = {},
     private val onDismiss: () -> Unit
 ) : FrameLayout(context) {
 
@@ -85,11 +86,21 @@ class ScarletDrawerView(
         )
         content.removeAllViews()
 
+        val bat = actions.batteryPercent()
+        val net = actions.networkLabel()
+        val statSb = android.text.SpannableStringBuilder("BAT $bat%  ·  $net  ·  RAM ${actions.freeRamGb()}")
+        val netStart = statSb.indexOf(net)
+        if (netStart >= 0) {
+            statSb.setSpan(
+                android.text.style.ForegroundColorSpan(if (net == "OFF") ScarletPalette.TEXT_ERR else ScarletPalette.EMERALD_OK),
+                netStart, netStart + net.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
         content.addView(TextView(context).apply {
-            text = "BAT ${actions.batteryPercent()}%  |  ${actions.networkLabel()}  |  RAM ${actions.freeRamGb()}"
-            typeface = ScarletPalette.MONO
+            text = statSb
+            typeface = ScarletPalette.MONO_BOLD
             textSize = 10.5f
-            setTextColor(ScarletPalette.TEXT_DIM)
+            setTextColor(ScarletPalette.TEXT_MUTED)
             setPadding(0, dp(2f), 0, dp(10f))
         })
 
@@ -127,6 +138,12 @@ class ScarletDrawerView(
             }
         }
 
+        addSection("// QUICK TOOLS")
+        addItem("[ALIASES] contact nicknames", false) { onDismiss(); onRunCommand("contact list") }
+        addItem("[TEMP]    temp unlock timers", false) { onDismiss(); onRunCommand("allow-temp list") }
+        addItem("[DF]      storage & RAM", false) { onDismiss(); onRunCommand("df") }
+        addItem("[CLEAR]   wipe active tab", false) { onDismiss(); onRunCommand("tab clear") }
+
         addSection("// ACTIONS")
         addItem("[CONFIG]  control center", false) { onDismiss(); onOpenConfig() }
         addItem("[STATS]   diagnostics", false) { onDismiss(); onOpenStats() }
@@ -148,10 +165,18 @@ class ScarletDrawerView(
         content.addView(TextView(context).apply {
             text = label
             typeface = if (highlight) ScarletPalette.MONO_BOLD else ScarletPalette.MONO
-            textSize = 12.5f
+            textSize = 12f
             setTextColor(if (highlight) ScarletPalette.SCARLET_BRIGHT else ScarletPalette.TEXT_MAIN)
-            setPadding(dp(8f), dp(10f), dp(8f), dp(10f))
+            background = if (highlight) ScarletPalette.boxDrawable(
+                fill = ScarletPalette.KEY_PRESSED,
+                stroke = ScarletPalette.CRIMSON,
+                strokePx = dpMin1(1f),
+                radiusPx = ScarletPalette.dpF(context, 3f)
+            ) else null
+            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
             setOnClickListener { onTap() }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(3f)
         })
     }
 

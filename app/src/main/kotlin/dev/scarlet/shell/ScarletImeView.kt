@@ -196,8 +196,10 @@ class ScarletImeView(
     private val touchSlopPx = ScarletPalette.dpF(context, 6f)
 
     // Precomputed drawing assets (zero allocation in onDraw)
-    private val cornerPx = ScarletPalette.dpF(context, 2f)
+    private val cornerPx = ScarletPalette.dpF(context, 3.5f)
     private val baseTextSizePx = ScarletPalette.dpF(context, 14f)
+    private val punctTextSizePx = ScarletPalette.dpF(context, 16f)
+    private val utilSymTextSizePx = ScarletPalette.dpF(context, 12.5f)
     private val smallTextSizePx = ScarletPalette.dpF(context, 10.2f)
     private val tinyTextSizePx = ScarletPalette.dpF(context, 9.2f)
 
@@ -546,6 +548,9 @@ class ScarletImeView(
 
                 val ts = when {
                     spec.output == " " -> smallTextSizePx
+                    spec.output == "," || spec.output == "." -> punctTextSizePx
+                    spec.output == "|" || spec.output == "/" || spec.output == ">" -> utilSymTextSizePx
+                    spec.output == "SPECIAL:HIDE" -> utilSymTextSizePx
                     spec.label.length >= 6 -> tinyTextSizePx
                     spec.label.length > 2 -> smallTextSizePx
                     else -> baseTextSizePx
@@ -591,7 +596,7 @@ class ScarletImeView(
                 k.isAccent && pressed -> ScarletPalette.SCARLET_BRIGHT
                 k.isAccent -> ScarletPalette.KEY_ACCENT_BG
                 pressed -> ScarletPalette.KEY_PRESSED
-                k.isLit -> 0xFF210407.toInt()
+                k.isLit -> ScarletPalette.KEY_ACCENT_BG
                 else -> ScarletPalette.KEY_BG
             }
             keyBorderPaint.color = when {
@@ -605,7 +610,10 @@ class ScarletImeView(
 
             textPaint.color = when {
                 k.isAccent || pressed || k.isLit -> ScarletPalette.TEXT_MAIN
-                k.isSpecial && k.output != " " -> ScarletPalette.TEXT_OK
+                k.output == "," || k.output == "." -> ScarletPalette.TEXT_MAIN
+                k.output == "|" || k.output == "/" || k.output == ">" -> ScarletPalette.TEXT_BODY
+                k.output == "SPECIAL:HIDE" -> ScarletPalette.TEXT_BODY
+                k.isSpecial && k.output != " " -> ScarletPalette.TEXT_BODY
                 else -> ScarletPalette.SCARLET_BRIGHT
             }
             textPaint.textSize = k.textSize
