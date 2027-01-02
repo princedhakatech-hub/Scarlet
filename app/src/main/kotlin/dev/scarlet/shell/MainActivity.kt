@@ -240,6 +240,14 @@ class MainActivity : Activity() {
                     prefs.fontScale = scales[next]
                     applyPreferences()
                 }
+            },
+            onOpenConfig = { openConfig() },
+            onOpenGuide = { handleCommandsGuide("") },
+            onLockNow = { engageLock() },
+            onTapUpdate = {
+                if (availableUpdateTag != null) {
+                    startInAppUpdate(checkOnly = false, bypassCache = false, skipConfirm = true)
+                }
             }
         )
 
@@ -350,7 +358,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.20"
+        }.getOrNull() ?: "0.0.21"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -422,7 +430,13 @@ class MainActivity : Activity() {
         terminalView.imeView.soundEngine = soundEngine
         terminalView.imeView.popupEnabled = prefs.kbPopup
         terminalView.setPromptSymbol(prefs.promptSymbol)
+        terminalView.setCmdTimestamps(prefs.cmdTimestamps)
         terminalView.applyThemeAndFont(prefs.fontScale)
+        terminalView.updateUpdateBanner(availableUpdateTag)
+        val gatedCnt = actions.countGatedInstalled(prefs.getGatedPackages(), prefs.autoGateGames)
+        val recCnt = recipes.allIds().size
+        val tmpCnt = prefs.getTempUnlocks().count { it.value > System.currentTimeMillis() }
+        terminalView.updateWelcomeMeta("$gatedCnt gated · $recCnt recipes · $tmpCnt tmp active")
         lockView.setHapticsEnabled(prefs.hapticsEnabled)
         lockView.setSoundAndPopup(soundEngine, prefs.kbPopup)
         lockView.applyTheme()
@@ -468,6 +482,9 @@ class MainActivity : Activity() {
                 "  [1] note   [2] qr   [3] clip   [4] tx   [5] search (g)   [6] cancel"
         )
         terminalView.setContextHint("share: pick [1-6] or run any command to cancel")
+        terminalView.setContextActions(
+            listOf("1 NOTE" to "1", "2 QR" to "2", "3 CLIP" to "3", "4 TX" to "4", "5 WEB" to "5", "CANCEL" to "6")
+        )
     }
 
     override fun onRequestPermissionsResult(
@@ -993,6 +1010,7 @@ class MainActivity : Activity() {
             pendingPermRetry = null
             pendingMode = "open"
             terminalView.setContextHint(null)
+            terminalView.setContextActions(emptyList())
         }
     }
 
@@ -1009,6 +1027,8 @@ class MainActivity : Activity() {
                 result.matches.forEachIndexed { idx, app -> sb.append("  [${idx + 1}] ${app.label}\n") }
                 terminalView.appendOutput(sb.toString().trimEnd())
                 terminalView.setContextHint("pick [1-${result.matches.size}] or ESC to cancel")
+                val btns = result.matches.indices.map { i -> "[${i + 1}]" to "${i + 1}" } + listOf("CANCEL" to "cancel")
+                terminalView.setContextActions(btns)
             }
             is OpenResult.NotFound -> {
                 clearPendingMatches()
@@ -1159,6 +1179,13 @@ class MainActivity : Activity() {
             return
         }
 
+        // Cleanly swallow "cancel" button tap when any picker/share prompt is active
+        if (depth == 0 && trimmed.equals("cancel", true) && (pendingMatches.isNotEmpty() || pendingContacts.isNotEmpty() || pendingShareText != null)) {
+            clearPendingMatches()
+            terminalView.appendOutput("cancelled")
+            return
+        }
+
         val res = ScarletNative.route(trimmed)
         if (res.action != ScarletNative.ACTION_PICK_INDEX) clearPendingMatches()
 
@@ -1288,9 +1315,40 @@ class MainActivity : Activity() {
                 else terminalView.appendOutput("[err] device settings unavailable")
             }
             ScarletNative.ACTION_SETTINGS_PANEL -> {
-                val panel = res.message
-                if (actions.openSettingsPanel(panel)) terminalView.appendOutput("opening $panel panel...")
-                else terminalView.appendOutput("[err] $panel panel unavailable")
+                val panelArg = res.message.trim().lowercase(Locale.ROOT)
+                val parts = panelArg.split(Regex("\\s+"), limit = 2)
+                val target = parts[0]
+                val desiredState = parts.getOrNull(1)
+                if (desiredState in setOf("on", "off") && target in setOf("wifi", "data")) {
+                    val enable = desiredState == "on"
+                    val svcCmd = if (target == "wifi") "svc wifi ${if (enable) "enable" else "disable"}"
+                    else "svc data ${if (enable) "enable" else "disable"}"
+                    val appCtx = applicationContext
+                    if (ScarletShizuku.isInstalled(this)) {
+                        terminalView.appendOutput("toggling $target ${desiredState!!.uppercase(Locale.ROOT)} via Shizuku...")
+                        Thread {
+                            val out = ScarletShizuku.run(appCtx, svcCmd)
+                            runOnUiThread {
+                                if (destroyedFlag) return@runOnUiThread
+                                if (out.startsWith("[ok]")) {
+                                    terminalView.appendOutput("[ok] $target = ${desiredState.uppercase(Locale.ROOT)}")
+                                } else {
+                                    terminalView.appendOutput("[warn] $out")
+                                    actions.openSettingsPanel(panelArg)
+                                }
+                            }
+                        }.start()
+                    } else {
+                        if (actions.openSettingsPanel(panelArg)) {
+                            terminalView.appendOutput("[warn] Android requires manual toggle — opened $target panel (or enable Shizuku)")
+                        } else terminalView.appendOutput("[err] $target panel unavailable")
+                    }
+                } else {
+                    if (actions.openSettingsPanel(panelArg)) {
+                        val extra = if (desiredState != null) " (toggle $desiredState manually)" else ""
+                        terminalView.appendOutput("opening $target panel...$extra")
+                    } else terminalView.appendOutput("[err] $target panel unavailable")
+                }
             }
             ScarletNative.ACTION_HOME_SETTINGS -> promptGate(PendingGate.NormalHome, "UNLOCK: normal home")
             ScarletNative.ACTION_IME_SETTINGS -> {
@@ -1750,6 +1808,8 @@ class MainActivity : Activity() {
                 matches.forEachIndexed { i, c -> sb.append("  [${i + 1}] ${c.name} (${c.phone})\n") }
                 terminalView.appendOutput(sb.toString().trimEnd())
                 terminalView.setContextHint("pick contact [1-${matches.size}] or ESC to cancel")
+                val btns = matches.indices.map { i -> "[${i + 1}]" to "${i + 1}" } + listOf("CANCEL" to "cancel")
+                terminalView.setContextActions(btns)
             }
         }
     }
@@ -1901,6 +1961,7 @@ class MainActivity : Activity() {
                 pendingCmdGuide = true
                 terminalView.appendRichLines(ScarletCommandCatalog.buildMenu(recipes.allIds().size), persist = false, scrollToTopOfBlock = true)
                 terminalView.setContextHint("guide: [1-9] category • [A] all • [0] close")
+                terminalView.setContextActions(listOf("1 APPS" to "1", "2 GATE" to "2", "3 PAY" to "3", "4 MSG" to "4", "ALL" to "a", "CLOSE" to "0"))
             }
             lower == "a" || lower == "all" -> {
                 pendingCmdGuide = false
@@ -2449,15 +2510,17 @@ class MainActivity : Activity() {
                         is ScarletUpdater.Result.UpdateAvailable -> {
                             availableUpdateTag = outcome.version
                             val sizeSuffix = outcome.sizeLabel.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: ""
+                            terminalView.updateUpdateBanner(outcome.version, outcome.sizeLabel)
                             if (!prefs.isLocked) {
                                 terminalView.appendOutput(
-                                    "[update] ${outcome.version}$sizeSuffix available — type `update` (or open config)"
+                                    "[update] ${outcome.version}$sizeSuffix available — tap banner or type `update`"
                                 )
                             }
                             if (configView.visibility == View.VISIBLE) configView.rebuild()
                         }
                         is ScarletUpdater.Result.UpToDate -> {
                             availableUpdateTag = null
+                            terminalView.updateUpdateBanner(null)
                             if (configView.visibility == View.VISIBLE) configView.rebuild()
                         }
                         else -> Unit
@@ -2615,15 +2678,18 @@ class MainActivity : Activity() {
             when (outcome) {
                 is ScarletUpdater.Result.UpdateAvailable -> {
                     availableUpdateTag = outcome.version
+                    terminalView.updateUpdateBanner(outcome.version, outcome.sizeLabel)
                     if (askConfirm && !isLockVisible()) {
                         pendingConfirmCmd = "__UPDATE_EXEC__"
                         terminalView.appendOutput("[?] download & install ${outcome.version}? [y/N]")
                         terminalView.setContextHint("update ${outcome.version}: type y to install, n or ESC to cancel")
+                        terminalView.setContextActions(listOf("YES" to "y", "NO" to "n"))
                     }
                     if (configView.visibility == View.VISIBLE) configView.rebuild()
                 }
                 is ScarletUpdater.Result.UpToDate -> {
                     availableUpdateTag = null
+                    terminalView.updateUpdateBanner(null)
                     if (configView.visibility == View.VISIBLE) configView.rebuild()
                 }
                 is ScarletUpdater.Result.NeedsInstallPermission -> {

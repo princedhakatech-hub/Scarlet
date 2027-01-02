@@ -345,6 +345,9 @@ object ScarletNative {
                 "wifi" -> RouteResult(ACTION_SETTINGS_PANEL, "wifi", false)
                 "bt", "bluetooth" -> RouteResult(ACTION_SETTINGS_PANEL, "bt", false)
                 "data" -> RouteResult(ACTION_SETTINGS_PANEL, "data", false)
+                "hotspot" -> RouteResult(ACTION_SETTINGS_PANEL, "hotspot", false)
+                "airplane", "flight" -> RouteResult(ACTION_SETTINGS_PANEL, "airplane", false)
+                "location", "gps" -> RouteResult(ACTION_SETTINGS_PANEL, "location", false)
                 "dnd" -> RouteResult(ACTION_SETTINGS_PANEL, "dnd", false)
                 "display" -> RouteResult(ACTION_SETTINGS_PANEL, "display", false)
                 "sound" -> RouteResult(ACTION_SETTINGS_PANEL, "sound", false)
@@ -435,6 +438,10 @@ object ScarletNative {
             "tz" -> RouteResult(ACTION_DEV, "tz $rest1", false)
             "storage" -> if (parts.size == 2 && t2 == "clean") RouteResult(ACTION_STORAGE, "clean", false)
             else RouteResult(ACTION_STORAGE, rest1, false)
+            "wifi", "data", "hotspot", "bt", "bluetooth" -> if (parts.size == 2 && t2 in setOf("on", "off")) {
+                val base = if (t1 == "bluetooth") "bt" else t1
+                RouteResult(ACTION_SETTINGS_PANEL, "$base $t2", false)
+            } else RouteResult(ACTION_UNKNOWN, "usage: wifi|data|hotspot|bt [on|off]", false)
             "prompt" -> if (parts.size == 2 && t2 == "reset") RouteResult(ACTION_PROMPT, "reset", false)
             else RouteResult(ACTION_PROMPT, rest1, false)
             "script" -> RouteResult(ACTION_SCRIPT, rest1, false)

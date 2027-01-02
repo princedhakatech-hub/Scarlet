@@ -878,22 +878,40 @@ class SystemActions(private val context: Context) {
     )
 
     /** Uses API 29+ Settings.Panel bottom sheets for wifi/sound with clean classic fallbacks. */
-    fun openSettingsPanel(panel: String): Boolean = when (panel) {
-        "wifi" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tryStart(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY), Intent(Settings.ACTION_WIFI_SETTINGS))
-        } else {
-            tryStart(Intent(Settings.ACTION_WIFI_SETTINGS))
+    fun openSettingsPanel(panel: String): Boolean {
+        val base = panel.trim().lowercase(Locale.ROOT).substringBefore(' ')
+        return when (base) {
+            "wifi" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                tryStart(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY), Intent(Settings.ACTION_WIFI_SETTINGS))
+            } else {
+                tryStart(Intent(Settings.ACTION_WIFI_SETTINGS))
+            }
+            "bt", "bluetooth" -> tryStart(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            "data" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                tryStart(
+                    Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY),
+                    Intent(Settings.ACTION_DATA_ROAMING_SETTINGS),
+                    Intent(Settings.ACTION_WIRELESS_SETTINGS)
+                )
+            } else {
+                tryStart(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS), Intent(Settings.ACTION_WIRELESS_SETTINGS))
+            }
+            "hotspot" -> tryStart(
+                Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings"),
+                Intent("android.settings.TETHER_SETTINGS"),
+                Intent(Settings.ACTION_WIRELESS_SETTINGS)
+            )
+            "airplane", "flight" -> tryStart(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
+            "location", "gps" -> tryStart(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            "dnd" -> tryStart(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), Intent(Settings.ACTION_SOUND_SETTINGS))
+            "display" -> tryStart(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+            "sound" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                tryStart(Intent(Settings.Panel.ACTION_VOLUME), Intent(Settings.ACTION_SOUND_SETTINGS))
+            } else {
+                tryStart(Intent(Settings.ACTION_SOUND_SETTINGS))
+            }
+            else -> tryStart(Intent(Settings.ACTION_SETTINGS))
         }
-        "bt", "bluetooth" -> tryStart(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-        "data" -> tryStart(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS), Intent(Settings.ACTION_WIRELESS_SETTINGS))
-        "dnd" -> tryStart(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), Intent(Settings.ACTION_SOUND_SETTINGS))
-        "display" -> tryStart(Intent(Settings.ACTION_DISPLAY_SETTINGS))
-        "sound" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tryStart(Intent(Settings.Panel.ACTION_VOLUME), Intent(Settings.ACTION_SOUND_SETTINGS))
-        } else {
-            tryStart(Intent(Settings.ACTION_SOUND_SETTINGS))
-        }
-        else -> tryStart(Intent(Settings.ACTION_SETTINGS))
     }
 
     fun openAppInfo(query: String): OpenResult {

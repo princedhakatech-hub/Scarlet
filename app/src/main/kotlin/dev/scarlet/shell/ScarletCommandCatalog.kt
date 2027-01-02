@@ -241,10 +241,10 @@ object ScarletCommandCatalog {
             categoryId = 5, keywords = listOf("flashlight", "light", "lamp"), actionCodes = listOf(3, 4, 21)
         ),
         CommandEntry(
-            name = "wifi", args = "", aliases = listOf("bt", "data", "dnd", "display", "sound"), badge = Badge.INSTANT,
-            summary = "Open native Android panel for Wi-Fi, BT, Data, DND, Display, or Sound.",
-            example = "wifi", example2 = "sound",
-            categoryId = 5, keywords = listOf("bluetooth", "volume", "brightness", "panel"), actionCodes = listOf(12)
+            name = "wifi", args = "[on|off]", aliases = listOf("bt", "data", "hotspot", "airplane", "location", "dnd", "display", "sound"), badge = Badge.INSTANT,
+            summary = "Toggle via Shizuku/rish when available, or open native panel for Wi-Fi, Data, Hotspot, BT, Airplane, GPS, DND, Display, or Sound.",
+            example = "wifi off", example2 = "hotspot on",
+            categoryId = 5, keywords = listOf("bluetooth", "volume", "brightness", "panel", "tether", "internet", "gps"), actionCodes = listOf(12)
         ),
         CommandEntry(
             name = "settings", args = "", aliases = emptyList(), badge = Badge.INSTANT,

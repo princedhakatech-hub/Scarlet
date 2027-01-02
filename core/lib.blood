@@ -197,7 +197,7 @@ fn pack_prefixed(action: u64, prefix: [u8], src: [u8], mut out: [u8]) -> u64 {
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.20", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.21", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
@@ -472,6 +472,15 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         if eq_bytes_ci(tok1, "data") {
             return pack(12u64, "data", mut out)
         }
+        if eq_bytes_ci(tok1, "hotspot") {
+            return pack(12u64, "hotspot", mut out)
+        }
+        if eq_bytes_ci(tok1, "airplane") || eq_bytes_ci(tok1, "flight") {
+            return pack(12u64, "airplane", mut out)
+        }
+        if eq_bytes_ci(tok1, "location") || eq_bytes_ci(tok1, "gps") {
+            return pack(12u64, "location", mut out)
+        }
         if eq_bytes_ci(tok1, "dnd") {
             return pack(12u64, "dnd", mut out)
         }
@@ -682,6 +691,21 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
             return pack(63u64, "clean", mut out)
         }
         return pack(63u64, rest1, mut out)
+    }
+    if eq_bytes_ci(tok1, "wifi") || eq_bytes_ci(tok1, "data") || eq_bytes_ci(tok1, "hotspot") || eq_bytes_ci(tok1, "bt") || eq_bytes_ci(tok1, "bluetooth") {
+        if rest2.len() == 0u64 && (eq_bytes_ci(tok2, "on") || eq_bytes_ci(tok2, "off")) {
+            if eq_bytes_ci(tok1, "wifi") {
+                return if eq_bytes_ci(tok2, "on") { pack(12u64, "wifi on", mut out) } else { pack(12u64, "wifi off", mut out) }
+            }
+            if eq_bytes_ci(tok1, "data") {
+                return if eq_bytes_ci(tok2, "on") { pack(12u64, "data on", mut out) } else { pack(12u64, "data off", mut out) }
+            }
+            if eq_bytes_ci(tok1, "hotspot") {
+                return if eq_bytes_ci(tok2, "on") { pack(12u64, "hotspot on", mut out) } else { pack(12u64, "hotspot off", mut out) }
+            }
+            return if eq_bytes_ci(tok2, "on") { pack(12u64, "bt on", mut out) } else { pack(12u64, "bt off", mut out) }
+        }
+        return pack(8u64, "usage: wifi|data|hotspot|bt [on|off]", mut out)
     }
     if eq_bytes_ci(tok1, "script") {
         return pack(36u64, rest1, mut out)
@@ -1241,6 +1265,16 @@ test "open preserves payload casing and locklen validates bounds" {
     let st_cl = scarlet_route("storage clean", mut out)
     assert (st_cl >> 32u64) == 63u64
     assert eq_bytes_exact(out[0u64..(st_cl & 0xFFFF_FFFFu64)], "clean")
+    assert (scarlet_route("wifi on", mut out) >> 32u64) == 12u64
+    assert (scarlet_route("wifi off", mut out) >> 32u64) == 12u64
+    assert (scarlet_route("data on", mut out) >> 32u64) == 12u64
+    assert (scarlet_route("data off", mut out) >> 32u64) == 12u64
+    assert (scarlet_route("hotspot", mut out) >> 32u64) == 12u64
+    assert (scarlet_route("hotspot on", mut out) >> 32u64) == 12u64
+    assert (scarlet_route("hotspot off", mut out) >> 32u64) == 12u64
+    assert (scarlet_route("bt off", mut out) >> 32u64) == 12u64
+    assert (scarlet_route("airplane", mut out) >> 32u64) == 12u64
+    assert (scarlet_route("location", mut out) >> 32u64) == 12u64
 }
 
 test "blood recipe id validator and fuzzy app scorer" {
