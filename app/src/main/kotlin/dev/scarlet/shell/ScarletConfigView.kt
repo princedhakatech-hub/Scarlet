@@ -292,6 +292,25 @@ class ScarletConfigView(
             onRunCommand("allow-temp list")
         }
 
+        val wdMissing = ScarletTempReturnReceiver.missingWarnings(context)
+        addOptionRow(
+            "temp-unlock watchdog",
+            if (wdMissing.isEmpty()) "exact alarm + FGS + full-screen return armed" else "tap to enable: ${wdMissing.joinToString(", ")}",
+            if (wdMissing.isEmpty()) "READY" else "SETUP",
+            if (wdMissing.isEmpty()) ScarletPalette.EMERALD_OK else ScarletPalette.AMBER_WARN
+        ) {
+            when {
+                !ScarletTempReturnReceiver.canPostNotifications(context) -> ScarletTempReturnReceiver.openNotificationSettings(context)
+                !ScarletTempReturnReceiver.canScheduleExact(context) -> ScarletTempReturnReceiver.openExactAlarmSettings(context)
+                !ScarletTempReturnReceiver.canUseFullScreenIntent(context) -> ScarletTempReturnReceiver.openFullScreenIntentSettings(context)
+                !ScarletTempReturnReceiver.isIgnoringBatteryOptimizations(context) -> actions.openBatterySettings()
+                else -> {
+                    onClose()
+                    onRunCommand("allow-temp list")
+                }
+            }
+        }
+
         addSection("// CATEGORY QUICK-GATE (ON = INSTANT)")
         addOptionRow("social apps", "gate Instagram, X, Reddit, Snapchat, etc.", "GATE ON", ScarletPalette.EMERALD_OK) {
             onClose()

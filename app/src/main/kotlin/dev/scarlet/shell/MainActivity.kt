@@ -87,6 +87,7 @@ class MainActivity : Activity() {
         private const val REQ_PICK_FILE = 404
         private const val REQ_PERM_CONTACTS = 501
         private const val REQ_PERM_SOS = 502
+        private const val REQ_PERM_NOTIF = 503
         private const val MAX_CHAIN_DEPTH = 8
         private const val MAX_CLIP_ITEMS = 20
         private const val MAX_CLIP_CHARS = 500
@@ -275,7 +276,7 @@ class MainActivity : Activity() {
                 terminalView.showPostUpdateBanner(null)
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.44"
+                }.getOrNull() ?: "0.0.45"
                 openReleaseChangelog(targetTag = "v$curVer")
             },
             onDismissPostUpdate = {
@@ -324,7 +325,7 @@ class MainActivity : Activity() {
             onOpenChangelog = {
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.44"
+                }.getOrNull() ?: "0.0.45"
                 val tag = availableUpdateTag ?: "v$curVer"
                 val url = if (availableUpdateTag != null) availableUpdateHtmlUrl else null
                 openReleaseChangelog(targetTag = tag, candidateUrl = url)
@@ -401,7 +402,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.44"
+        }.getOrNull() ?: "0.0.45"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -500,7 +501,18 @@ class MainActivity : Activity() {
             closeOverlays()
         }
         handleShareIntent(intent)
+        consumeTempExpiredIntent(intent)
         refreshTelemetry()
+    }
+
+    private fun consumeTempExpiredIntent(intent: Intent?) {
+        val labels = intent?.getStringArrayListExtra(ScarletTempReturnReceiver.EXTRA_TEMP_EXPIRED_LABELS) ?: return
+        intent.removeExtra(ScarletTempReturnReceiver.EXTRA_TEMP_EXPIRED_LABELS)
+        intent.removeExtra(ScarletTempReturnReceiver.EXTRA_TEMP_EXPIRED_PKG)
+        for (lbl in labels.distinct()) {
+            terminalView.appendOutput("[ok] temp unlock expired & re-gated: $lbl")
+        }
+        ScarletTempReturnReceiver.cancelNotification(this)
     }
 
     private fun handleShareIntent(intent: Intent?) {
@@ -664,6 +676,9 @@ class MainActivity : Activity() {
         maybeAutoRelockByTimeout()
         checkExpiredTempUnlocks()
         ScarletTempReturnReceiver.cancelNotification(this)
+        ScarletTempReturnReceiver.scheduleNext(this)
+        ScarletTempWatchdogService.sync(this)
+        consumeTempExpiredIntent(intent)
         if (onboardingView.visibility == View.VISIBLE) onboardingView.refresh()
         if (dashboardView.visibility == View.VISIBLE) dashboardView.refresh()
         if (prefs.isLocked && lockView.visibility != View.VISIBLE) {
@@ -978,9 +993,21 @@ class MainActivity : Activity() {
                 map[gate.app.packageName] = expiry
                 prefs.saveTempUnlocks(map)
                 val label = gate.app.label.lowercase(Locale.ROOT)
-                ScarletTempReturnReceiver.schedule(this, gate.app.packageName, label, expiry)
+                ScarletTempReturnReceiver.scheduleNext(this)
+                ScarletTempWatchdogService.sync(this)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !ScarletTempReturnReceiver.canPostNotifications(this)
+                ) {
+                    runCatching {
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_PERM_NOTIF)
+                    }
+                }
                 refreshHudBanner()
-                terminalView.appendOutput("[ok] temp unlocked $label for ${gate.mins}m — auto-returns on expiry")
+                terminalView.appendOutput("[ok] temp unlocked $label for ${gate.mins}m — exact alarm + watchdog armed")
+                val missing = ScarletTempReturnReceiver.missingWarnings(this)
+                if (missing.isNotEmpty()) {
+                    terminalView.appendOutput("[warn] for instant pull-back enable in config->[LOCK]: ${missing.joinToString(", ")}")
+                }
                 handleOpenResult(actions.launchApp(gate.app), "open")
             }
             is PendingGate.DisableAutoGateGames -> {
@@ -3102,7 +3129,7 @@ class MainActivity : Activity() {
     private fun openReleaseChangelog(targetTag: String? = null, candidateUrl: String? = null) {
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.44"
+        }.getOrNull() ?: "0.0.45"
         val url = ScarletUpdater.validateReleaseUrl(candidateUrl, targetTag ?: "v$curVer")
         if (url == null) {
             terminalView.appendOutput("[err] invalid release changelog URL")
@@ -3121,7 +3148,7 @@ class MainActivity : Activity() {
         val cached = ScarletUpdater.cachedReleaseSummary(prefs)
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.44"
+        }.getOrNull() ?: "0.0.45"
         if (cached != null) {
             val (tag, bullets, url) = cached
             terminalView.appendOutput("release notes ($tag):")
@@ -3433,7 +3460,11 @@ class MainActivity : Activity() {
                 it.remove()
             }
         }
-        if (expiredLabels.isNotEmpty()) prefs.saveTempUnlocks(map)
+        if (expiredLabels.isNotEmpty()) {
+            prefs.saveTempUnlocks(map)
+            ScarletTempReturnReceiver.scheduleNext(this)
+            ScarletTempWatchdogService.sync(this)
+        }
         expiredLabels.addAll(prefs.drainExpiredTempNotices())
         for (lbl in expiredLabels.distinct()) {
             terminalView.appendOutput("[ok] temp unlock expired & re-gated: $lbl")
@@ -3448,7 +3479,9 @@ class MainActivity : Activity() {
                 val now = System.currentTimeMillis()
                 val map = prefs.getTempUnlocks().filterValues { it > now }
                 if (map.isEmpty()) {
-                    terminalView.appendOutput("no active temp unlocks (usage: allow-temp <app> <1..120>m)")
+                    val missing = ScarletTempReturnReceiver.missingWarnings(this)
+                    val ready = if (missing.isEmpty()) "watchdog READY" else "missing: ${missing.joinToString(", ")}"
+                    terminalView.appendOutput("no active temp unlocks ($ready • usage: allow-temp <app> <1..120>m)")
                     return
                 }
                 val sb = StringBuilder("active temp unlocks (${map.size}):\n")
@@ -3457,6 +3490,8 @@ class MainActivity : Activity() {
                     val lbl = actions.appLabelForPackage(pkg).lowercase(Locale.ROOT)
                     sb.append(String.format(Locale.US, "  • %s  %02d:%02d left\n", lbl, remSec / 60L, remSec % 60L))
                 }
+                val missing = ScarletTempReturnReceiver.missingWarnings(this)
+                sb.append(if (missing.isEmpty()) "  watchdog: READY (exact alarm + FGS + full-screen)\n" else "  watchdog missing: ${missing.joinToString(", ")} (see config->[LOCK])\n")
                 sb.append("  cancel: allow-temp cancel <app>")
                 terminalView.appendOutput(sb.toString())
             }
@@ -3481,7 +3516,8 @@ class MainActivity : Activity() {
                 }
                 if (targetPkg != null && map.remove(targetPkg) != null) {
                     prefs.saveTempUnlocks(map)
-                    ScarletTempReturnReceiver.cancel(this, targetPkg)
+                    ScarletTempReturnReceiver.scheduleNext(this)
+                    ScarletTempWatchdogService.sync(this)
                     refreshHudBanner()
                     terminalView.appendOutput("[ok] temp unlock cancelled & re-gated: ${actions.appLabelForPackage(targetPkg).lowercase(Locale.ROOT)}")
                 } else {
