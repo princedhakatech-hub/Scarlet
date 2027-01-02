@@ -69,6 +69,7 @@ class MainActivity : Activity() {
     private var pendingConfirmCmd: String? = null
     private var pendingPermRetry: Triple<String, String, String>? = null
     private var queuedLockedShare: String? = null
+    private val pendingTermuxResults = mutableListOf<String>() // RAM-only queue if bg tx finishes while locked
     private val sessions = mutableListOf(TerminalView.SessionState())
     private var activeSessionIdx = 0
     private val clipHistory = ArrayDeque<String>() // Strictly RAM-only (never persisted!)
@@ -362,7 +363,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.34"
+        }.getOrNull() ?: "0.0.35"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -603,7 +604,11 @@ class MainActivity : Activity() {
         terminalView.invalidateCompletionsCache()
         ScarletTermuxResultReceiver.setResultListener { msg ->
             runOnUiThread {
-                if (!destroyedFlag && !isLockVisible()) {
+                if (destroyedFlag) return@runOnUiThread
+                if (isLockVisible()) {
+                    if (pendingTermuxResults.size >= 5) pendingTermuxResults.removeAt(0)
+                    pendingTermuxResults.add(msg)
+                } else {
                     terminalView.appendOutput(msg)
                 }
             }
@@ -819,6 +824,11 @@ class MainActivity : Activity() {
     private fun showTerminalUnlocked() {
         lockView.visibility = View.GONE
         terminalView.visibility = View.VISIBLE
+        if (pendingTermuxResults.isNotEmpty()) {
+            val drained = pendingTermuxResults.toList()
+            pendingTermuxResults.clear()
+            for (r in drained) terminalView.appendOutput(r)
+        }
     }
 
     private fun promptGate(gate: PendingGate, purpose: String) {
@@ -1451,13 +1461,12 @@ class MainActivity : Activity() {
                 val parts = panelArg.split(Regex("\\s+"), limit = 2)
                 val target = parts[0]
                 val desiredState = parts.getOrNull(1)
-                if (desiredState in setOf("on", "off") && target in setOf("wifi", "data", "bt", "hotspot")) {
+                if (desiredState in setOf("on", "off") && target in setOf("wifi", "data", "bt")) {
                     val enable = desiredState == "on"
                     val svcCmd = when (target) {
                         "wifi" -> "svc wifi ${if (enable) "enable" else "disable"}"
                         "data" -> "svc data ${if (enable) "enable" else "disable"}"
-                        "bt" -> "svc bluetooth ${if (enable) "enable" else "disable"}"
-                        else -> "cmd wifi set-wifi-enabled ${if (enable) "enabled" else "disabled"}"
+                        else -> "svc bluetooth ${if (enable) "enable" else "disable"}"
                     }
                     val appCtx = applicationContext
                     if (ScarletShizuku.isInstalled(this)) {
@@ -1470,7 +1479,9 @@ class MainActivity : Activity() {
                                     terminalView.appendOutput("[ok] $target = ${desiredState.uppercase(Locale.ROOT)}")
                                 } else {
                                     terminalView.appendOutput("[warn] $out")
-                                    actions.openSettingsPanel(panelArg)
+                                    if (!actions.openSettingsPanel(panelArg)) {
+                                        terminalView.appendOutput("[err] $target panel unavailable")
+                                    }
                                 }
                             }
                         }.start()
@@ -1481,7 +1492,11 @@ class MainActivity : Activity() {
                     }
                 } else {
                     if (actions.openSettingsPanel(panelArg)) {
-                        val extra = if (desiredState != null) " (toggle $desiredState manually)" else ""
+                        val extra = when {
+                            target == "hotspot" && desiredState != null -> " (hotspot requires manual toggle)"
+                            desiredState != null -> " (toggle $desiredState manually)"
+                            else -> ""
+                        }
                         terminalView.appendOutput("opening $target panel...$extra")
                     } else terminalView.appendOutput("[err] $target panel unavailable")
                 }

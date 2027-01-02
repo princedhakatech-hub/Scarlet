@@ -139,6 +139,7 @@ class ScarletDrawerView(
         }
 
         addSection("// QUICK TOOLS")
+        addItem("[COPY]    copy last output", false) { onDismiss(); onRunCommand("copy last") }
         addItem("[ALIASES] contact nicknames", false) { onDismiss(); onRunCommand("contact list") }
         addItem("[TEMP]    temp unlock timers", false) { onDismiss(); onRunCommand("allow-temp list") }
         addItem("[DF]      storage & RAM", false) { onDismiss(); onRunCommand("df") }
