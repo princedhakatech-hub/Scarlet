@@ -32,7 +32,11 @@ class TerminalView(
     private val onHistoryUp: () -> String?,
     private val onHistoryDown: () -> String?,
     private val onAppCompletions: (String) -> List<String> = { emptyList() },
+    private val onVisibleApps: () -> List<String> = { emptyList() },
     private val onExtraCompletions: () -> List<String> = { emptyList() },
+    private val onContactAliases: () -> List<String> = { emptyList() },
+    private val onNoteNames: () -> List<String> = { emptyList() },
+    private val onScriptNames: () -> List<String> = { emptyList() },
     private val onResetInteraction: () -> Unit = {},
     private val onOpenStats: () -> Unit = {},
     private val onSessionShortcut: (String) -> Unit = {}, // "new", "next", "prev", "close", "clear <1..5>", "<1..5>"
@@ -114,12 +118,23 @@ class TerminalView(
     private val scrollbackView: TextView
     private val promptView: TextView
     private val previewScroll: android.widget.HorizontalScrollView
-    private val previewLine: TextView
+    private val previewChipsRow: LinearLayout
+    private val previewCountBadge: TextView
+    private val chipPool = ArrayList<TextView>(28)
     private val hintDivider: View
     private val hintRow: LinearLayout
     val imeView: ScarletImeView
 
     private var cursorOn = true
+    private val suggestEngine = ScarletSuggestEngine(
+        builtins = tabBuiltins,
+        onExtraCommands = { onExtraCompletions() },
+        onVisibleApps = { onVisibleApps() },
+        onContactAliases = { onContactAliases() },
+        onNoteNames = { onNoteNames() },
+        onScriptNames = { onScriptNames() }
+    )
+
     private var currentTime = "00:00"
     private var swipeStartX = -1f
     private var swipeStartY = -1f
@@ -508,34 +523,53 @@ class TerminalView(
         consoleHost.addView(scrollView, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(consoleHost, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // Scrollable live inline calc / fuzzy app / ALL command hint strip — fixed 24dp height prevents layout bounce!
+        // Fixed 24dp horizontally scrollable tappable chip strip (recycled pool — ZERO per-keystroke addView!)
         previewScroll = android.widget.HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             isFillViewport = true
             setBackgroundColor(ScarletPalette.KEY_BG)
         }
-        previewLine = TextView(context).apply {
-            typeface = ScarletPalette.MONO
-            textSize = 11f
-            maxLines = 1
+        previewChipsRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setTextColor(ScarletPalette.AMBER_WARN)
+            setPadding(dp(10f), 0, dp(10f), 0)
             setBackgroundColor(ScarletPalette.KEY_BG)
-            setPadding(dp(16f), 0, dp(16f), 0)
-            text = ""
-            visibility = View.VISIBLE
-            setOnClickListener {
-                val txt = currentInput.toString().trim()
-                if (txt.isEmpty()) return@setOnClickListener
-                if (txt.startsWith("=")) {
-                    val v = ScarletCalc.evaluate(txt.substring(1))
-                    if (v != null) appendOutput("= $v")
-                } else {
-                    handleTabComplete()
+        }
+        previewCountBadge = TextView(context).apply {
+            typeface = ScarletPalette.MONO_BOLD
+            textSize = 9.5f
+            setTextColor(ScarletPalette.SCARLET_BRIGHT)
+            setPadding(dp(4f), 0, dp(6f), 0)
+            visibility = View.GONE
+        }
+        previewChipsRow.addView(previewCountBadge, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        // Pre-allocate 28 lightweight chip TextViews once — zero layout thrash while typing!
+        repeat(28) {
+            val chip = TextView(context).apply {
+                typeface = ScarletPalette.MONO
+                textSize = 10.5f
+                maxLines = 1
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6f), dp(1f), dp(6f), dp(1f))
+                visibility = View.GONE
+                setOnClickListener { v ->
+                    val target = v.tag as? String ?: return@setOnClickListener
+                    if (target.isEmpty()) return@setOnClickListener
+                    currentInput.clear()
+                    currentInput.append(target)
+                    cursorIndex = currentInput.length
+                    ghostText = ""
+                    ghostAcceptText = null
+                    renderPrompt()
+                    computeAndApplyPreview()
                 }
             }
+            chipPool.add(chip)
+            previewChipsRow.addView(chip, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT).apply {
+                marginEnd = dp(3f)
+            })
         }
-        previewScroll.addView(previewLine, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        previewScroll.addView(previewChipsRow, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
         addView(previewScroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(24f)))
 
         hintDivider = ScarletPalette.dividerLine(context)
@@ -876,9 +910,9 @@ class TerminalView(
         hintDivider.setBackgroundColor(ScarletPalette.BORDER_DIM)
         scrollbackView.textSize = 13.5f * mult
         promptView.textSize = 14f * mult
-        previewLine.setTextColor(ScarletPalette.AMBER_WARN)
-        previewLine.setBackgroundColor(ScarletPalette.KEY_BG)
         previewScroll.setBackgroundColor(ScarletPalette.KEY_BG)
+        previewChipsRow.setBackgroundColor(ScarletPalette.KEY_BG)
+        previewCountBadge.setTextColor(ScarletPalette.SCARLET_BRIGHT)
         welcomeCard.background = ScarletPalette.boxDrawable(
             fill = ScarletPalette.KEY_BG,
             stroke = ScarletPalette.BORDER_DIM,
@@ -916,6 +950,7 @@ class TerminalView(
 
     fun invalidateCompletionsCache() {
         cachedCompletions = null
+        suggestEngine.invalidate()
     }
 
     private fun mergedCompletions(): List<String> {
@@ -927,12 +962,17 @@ class TerminalView(
     }
 
     private fun isSensitiveInput(lower: String): Boolean =
-        lower.startsWith("pass ") || lower.startsWith("pay ") || lower.startsWith("reply ") ||
-            lower == "pass" || lower == "pay" || lower == "reply"
+        ScarletSuggestEngine.isSensitiveInput(lower)
 
     private fun clearPreviewImmediate() {
         removeCallbacks(previewRunnable)
-        if (previewLine.text.isNotEmpty()) previewLine.text = ""
+        if (previewCountBadge.visibility != View.GONE) previewCountBadge.visibility = View.GONE
+        for (chip in chipPool) {
+            if (chip.visibility != View.GONE) {
+                chip.visibility = View.GONE
+                chip.tag = null
+            }
+        }
         val hadGhost = ghostText.isNotEmpty() || ghostAcceptText != null
         ghostText = ""
         ghostAcceptText = null
@@ -950,7 +990,8 @@ class TerminalView(
             clearPreviewImmediate()
             return
         }
-        postDelayed(previewRunnable, 35L)
+        // Instant lookup (<1ms cached) with zero lag!
+        computeAndApplyPreview()
     }
 
     private fun updatePreview() {
@@ -962,127 +1003,55 @@ class TerminalView(
             clearPreviewImmediate()
             return
         }
-        val raw = currentInput.toString().trim()
-        if (raw.isEmpty()) {
-            clearPreviewImmediate()
-            return
-        }
-        val lower = raw.lowercase(java.util.Locale.ROOT)
-        if (isSensitiveInput(lower)) {
-            clearPreviewImmediate()
-            return
-        }
         val rawExact = currentInput.toString()
-        val rawLower = rawExact.lowercase(java.util.Locale.ROOT)
-        val appVerb = when {
-            rawLower.startsWith("open ") -> "open "
-            rawLower.startsWith("info ") -> "info "
-            rawLower.startsWith("gate ") -> "gate "
-            rawLower.startsWith("allow ") -> "allow "
-            rawLower.startsWith("allow-temp ") -> "allow-temp "
-            else -> null
+        if (rawExact.isBlank()) {
+            clearPreviewImmediate()
+            return
+        }
+        val res = suggestEngine.suggest(rawExact, cursorAtEnd = (cursorIndex == currentInput.length))
+        if (res.chips.isEmpty()) {
+            clearPreviewImmediate()
+            return
         }
 
-        val helpVerb = when {
-            rawLower.startsWith("help ") -> "help "
-            rawLower.startsWith("commands ") -> "commands "
-            rawLower.startsWith("cmds ") -> "cmds "
-            rawLower.startsWith("man ") -> "man "
-            else -> null
+        if (res.totalMatches > 4) {
+            previewCountBadge.text = "${res.totalMatches}>"
+            previewCountBadge.visibility = View.VISIBLE
+        } else {
+            previewCountBadge.visibility = View.GONE
         }
 
-        var preview: String? = null
-        var newGhost = ""
-        var newAccept: String? = null
-
-        when {
-            lower in setOf("help", "commands", "cmds", "?") -> {
-                val catSlugs = listOf("all") + ScarletCommandCatalog.CATEGORIES.map { it.slug }
-                preview = "help -> ${catSlugs.joinToString(" | ")}"
-                newGhost = "  → [1-9 | all | <cmd>]"
-                newAccept = null
+        val count = minOf(res.chips.size, chipPool.size)
+        for (i in 0 until count) {
+            val item = res.chips[i]
+            val tv = chipPool[i]
+            val sep = if (i < count - 1) "  |" else ""
+            val txt = "${item.display}$sep"
+            if (tv.text.toString() != txt) tv.text = txt
+            tv.tag = item.acceptText
+            val color = when (item.kind) {
+                ScarletSuggestEngine.Kind.APP -> ScarletPalette.EMERALD_OK
+                ScarletSuggestEngine.Kind.CALC -> ScarletPalette.SCARLET_BRIGHT
+                ScarletSuggestEngine.Kind.SUB -> ScarletPalette.AMBER_WARN
+                ScarletSuggestEngine.Kind.HELP -> ScarletPalette.AMBER_WARN
+                ScarletSuggestEngine.Kind.ARG -> ScarletPalette.TEXT_BODY
+                ScarletSuggestEngine.Kind.CMD -> ScarletPalette.TEXT_MAIN
             }
-            helpVerb != null -> {
-                val q = rawExact.substring(helpVerb.length).trim().lowercase(java.util.Locale.ROOT)
-                val catSlugs = listOf("all") + ScarletCommandCatalog.CATEGORIES.map { it.slug }
-                val pool = (catSlugs + ScarletCommandCatalog.allCommandTokens() + onExtraCompletions()).distinct()
-                val matches = pool.filter { q.isEmpty() || it.lowercase(java.util.Locale.ROOT).startsWith(q) }
-                if (matches.isNotEmpty()) {
-                    val best = matches[0]
-                    preview = "help (${matches.size}) -> ${matches.joinToString(" | ")}"
-                    newAccept = "$helpVerb$best"
-                    newGhost = if (q.isNotEmpty() && best.startsWith(q, ignoreCase = true) && best.length > q.length) {
-                        best.substring(q.length)
-                    } else if (q.isEmpty()) {
-                        best
-                    } else {
-                        "  → $best"
-                    }
-                }
-            }
-            raw.startsWith("=") -> {
-                val res = ScarletCalc.evaluate(raw.substring(1))
-                if (res != null) {
-                    preview = "calc -> $res"
-                    newGhost = "  → $res"
-                }
-            }
-            appVerb != null -> {
-                val arg = rawExact.substring(appVerb.length).trim()
-                val matches = onAppCompletions(arg)
-                if (matches.isNotEmpty()) {
-                    val best = matches[0]
-                    preview = "match (${matches.size}) -> ${matches.joinToString(" | ")}"
-                    newAccept = "$appVerb$best"
-                    newGhost = if (arg.isNotEmpty() && best.startsWith(arg, ignoreCase = true) && best.length > arg.length) {
-                        best.substring(arg.length)
-                    } else if (arg.isEmpty()) {
-                        best
-                    } else {
-                        "  → $best"
-                    }
-                }
-            }
-            else -> {
-                val cmdMatches = mergedCompletions().filter { it.startsWith(lower) && it.trim() != lower }
-                val bareWord = !lower.contains(' ') && lower.length >= 2
-                if (cmdMatches.isNotEmpty()) {
-                    val best = cmdMatches[0]
-                    preview = "hint (${cmdMatches.size}) -> ${cmdMatches.joinToString(" | ")}"
-                    newAccept = best
-                    newGhost = if (best.startsWith(rawExact, ignoreCase = true) && best.length > rawExact.length) {
-                        best.substring(rawExact.length)
-                    } else if (best.trim() != lower) {
-                        "  → ${best.trim()}"
-                    } else ""
-                } else if (bareWord) {
-                    val appMatches = onAppCompletions(raw)
-                    if (appMatches.isNotEmpty()) {
-                        val bestApp = appMatches[0]
-                        preview = "app (${appMatches.size}) -> ${appMatches.joinToString(" | ")}"
-                        newAccept = "open $bestApp"
-                        newGhost = "  → open $bestApp"
-                    } else {
-                        val subMatches = mergedCompletions().filter { it.contains(lower) && it.trim() != lower }
-                        if (subMatches.isNotEmpty()) {
-                            val bestSub = subMatches[0]
-                            preview = "hint (${subMatches.size}) -> ${subMatches.joinToString(" | ")}"
-                            newAccept = bestSub
-                            newGhost = "  → ${bestSub.trim()}"
-                        }
-                    }
-                }
+            tv.setTextColor(color)
+            if (tv.visibility != View.VISIBLE) tv.visibility = View.VISIBLE
+        }
+        for (i in count until chipPool.size) {
+            val tv = chipPool[i]
+            if (tv.visibility != View.GONE) {
+                tv.visibility = View.GONE
+                tv.tag = null
             }
         }
+        previewScroll.scrollTo(0, 0)
 
-        val nextText = preview.orEmpty()
-        if (previewLine.text.toString() != nextText) {
-            previewLine.text = nextText
-            previewScroll.scrollTo(0, 0)
-        }
-        val ghostChanged = ghostText != newGhost || ghostAcceptText != newAccept
-        ghostText = newGhost
-        ghostAcceptText = newAccept
+        val ghostChanged = ghostText != res.ghostText || ghostAcceptText != res.ghostAccept
+        ghostText = res.ghostText
+        ghostAcceptText = res.ghostAccept
         if (ghostChanged) renderPrompt()
     }
 

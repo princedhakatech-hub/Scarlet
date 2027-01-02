@@ -419,6 +419,16 @@ class SystemActions(private val context: Context) {
         return appsCache.count { isEffectivelyGated(it.packageName, gatedSet, autoGateGames) }
     }
 
+    fun listVisibleAppLabels(
+        gatedSet: Set<String> = emptySet(),
+        autoGateGames: Boolean = false
+    ): List<String> {
+        if (appsCache.isEmpty()) refreshApps()
+        return appsCache
+            .filter { !isEffectivelyGated(it.packageName, gatedSet, autoGateGames) }
+            .map { it.label }
+    }
+
     fun findAppCompletions(
         prefix: String,
         gatedSet: Set<String> = emptySet(),

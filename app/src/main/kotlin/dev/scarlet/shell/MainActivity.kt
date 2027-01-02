@@ -228,7 +228,19 @@ class MainActivity : Activity() {
             onAppCompletions = { prefix ->
                 actions.findAppCompletions(prefix, prefs.getGatedPackages(), prefs.autoGateGames)
             },
-            onExtraCompletions = { recipes.allIds() },
+            onVisibleApps = {
+                actions.listVisibleAppLabels(prefs.getGatedPackages(), prefs.autoGateGames)
+            },
+            onExtraCompletions = {
+                buildList {
+                    addAll(recipes.allIds())
+                    addAll(prefs.getAliases().keys)
+                    addAll(prefs.getMacros().keys)
+                }
+            },
+            onContactAliases = { prefs.getContactAliases().keys.sorted() },
+            onNoteNames = { notes.listNotes() },
+            onScriptNames = { scripts.listScripts() },
             onResetInteraction = {
                 clearPendingMatches()
                 historyCursor = history.size
@@ -263,7 +275,7 @@ class MainActivity : Activity() {
                 terminalView.showPostUpdateBanner(null)
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.42"
+                }.getOrNull() ?: "0.0.43"
                 openReleaseChangelog(targetTag = "v$curVer")
             },
             onDismissPostUpdate = {
@@ -312,7 +324,7 @@ class MainActivity : Activity() {
             onOpenChangelog = {
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.42"
+                }.getOrNull() ?: "0.0.43"
                 val tag = availableUpdateTag ?: "v$curVer"
                 val url = if (availableUpdateTag != null) availableUpdateHtmlUrl else null
                 openReleaseChangelog(targetTag = tag, candidateUrl = url)
@@ -343,7 +355,10 @@ class MainActivity : Activity() {
         editorView = ScarletEditorView(
             context = this,
             notes = notes,
-            onSaved = { name -> terminalView.appendOutput("[ok] saved note: $name") },
+            onSaved = { name ->
+                terminalView.invalidateCompletionsCache()
+                terminalView.appendOutput("[ok] saved note: $name")
+            },
             onClose = { closeOverlays() }
         ).apply { visibility = View.GONE }
 
@@ -387,7 +402,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.42"
+        }.getOrNull() ?: "0.0.43"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -2058,6 +2073,7 @@ class MainActivity : Activity() {
                     val map = prefs.getContactAliases()
                     if (map.remove(alias) != null) {
                         prefs.saveContactAliases(map)
+                terminalView.invalidateCompletionsCache()
                         terminalView.appendOutput("[ok] removed contact alias '$alias'")
                     } else terminalView.appendOutput("[err] contact alias not found: $alias")
                     return
@@ -3175,7 +3191,7 @@ class MainActivity : Activity() {
     private fun openReleaseChangelog(targetTag: String? = null, candidateUrl: String? = null) {
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.42"
+        }.getOrNull() ?: "0.0.43"
         val url = ScarletUpdater.validateReleaseUrl(candidateUrl, targetTag ?: "v$curVer")
         if (url == null) {
             terminalView.appendOutput("[err] invalid release changelog URL")
@@ -3194,7 +3210,7 @@ class MainActivity : Activity() {
         val cached = ScarletUpdater.cachedReleaseSummary(prefs)
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.42"
+        }.getOrNull() ?: "0.0.43"
         if (cached != null) {
             val (tag, bullets, url) = cached
             terminalView.appendOutput("release notes ($tag):")
