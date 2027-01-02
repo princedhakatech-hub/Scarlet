@@ -1174,7 +1174,8 @@ class MainActivity : Activity() {
             historyCursor = history.size
         }
 
-        if (trimmed.equals("copy", ignoreCase = true) || lowCmd.startsWith("copy ")) {
+        val lowCmd = trimmed.lowercase(Locale.ROOT)
+        if (lowCmd == "copy" || lowCmd.startsWith("copy ")) {
             val arg = if (trimmed.contains(' ')) trimmed.substringAfter(' ').trim() else "last"
             val result = terminalView.getCopyableOutput(arg)
             if (result == null) {
@@ -1201,7 +1202,6 @@ class MainActivity : Activity() {
             handleNotifCommand("__msgs__")
             return
         }
-        val lowCmd = trimmed.lowercase(Locale.ROOT)
         if (lowCmd.startsWith("msgs ") || lowCmd.startsWith("msg ")) {
             val sub = lowCmd.substringAfter(' ').trim()
             val mappedFilter = when (sub) {
