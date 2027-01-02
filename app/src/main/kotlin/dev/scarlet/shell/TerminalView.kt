@@ -74,6 +74,8 @@ class TerminalView(
     private val promptSb = SpannableStringBuilder()
     private val previewRunnable = Runnable { computeAndApplyPreview() }
     private var cachedCompletions: List<String>? = null
+    private var ghostText: String = ""
+    private var ghostAcceptText: String? = null
     private var cursorIndex = 0
     private var isCodeMode = false
     private var isFallbackMode = false
@@ -917,19 +919,28 @@ class TerminalView(
         return built
     }
 
+    private fun isSensitiveInput(lower: String): Boolean =
+        lower.startsWith("pass ") || lower.startsWith("pay ") || lower.startsWith("reply ") ||
+            lower == "pass" || lower == "pay" || lower == "reply"
+
     private fun clearPreviewImmediate() {
         removeCallbacks(previewRunnable)
         if (previewLine.text.isNotEmpty()) previewLine.text = ""
+        val hadGhost = ghostText.isNotEmpty() || ghostAcceptText != null
+        ghostText = ""
+        ghostAcceptText = null
+        if (hadGhost) renderPrompt()
     }
 
     private fun schedulePreview() {
         removeCallbacks(previewRunnable)
-        if (!previewEnabled) {
-            if (previewLine.text.isNotEmpty()) previewLine.text = ""
+        if (!previewEnabled || currentInput.isEmpty()) {
+            clearPreviewImmediate()
             return
         }
-        if (currentInput.isEmpty()) {
-            if (previewLine.text.isNotEmpty()) previewLine.text = ""
+        val lower = currentInput.toString().trim().lowercase(java.util.Locale.ROOT)
+        if (isSensitiveInput(lower)) {
+            clearPreviewImmediate()
             return
         }
         postDelayed(previewRunnable, 35L)
@@ -941,32 +952,96 @@ class TerminalView(
 
     private fun computeAndApplyPreview() {
         if (!previewEnabled) {
-            if (previewLine.text.isNotEmpty()) previewLine.text = ""
+            clearPreviewImmediate()
             return
         }
         val raw = currentInput.toString().trim()
         if (raw.isEmpty()) {
-            if (previewLine.text.isNotEmpty()) previewLine.text = ""
+            clearPreviewImmediate()
             return
         }
         val lower = raw.lowercase(java.util.Locale.ROOT)
-        val preview = when {
+        if (isSensitiveInput(lower)) {
+            clearPreviewImmediate()
+            return
+        }
+        val rawExact = currentInput.toString()
+        val rawLower = rawExact.lowercase(java.util.Locale.ROOT)
+        val appVerb = when {
+            rawLower.startsWith("open ") -> "open "
+            rawLower.startsWith("info ") -> "info "
+            rawLower.startsWith("gate ") -> "gate "
+            rawLower.startsWith("allow ") -> "allow "
+            rawLower.startsWith("allow-temp ") -> "allow-temp "
+            else -> null
+        }
+
+        var preview: String? = null
+        var newGhost = ""
+        var newAccept: String? = null
+
+        when {
             raw.startsWith("=") -> {
                 val res = ScarletCalc.evaluate(raw.substring(1))
-                if (res != null) "calc -> $res" else null
+                if (res != null) {
+                    preview = "calc -> $res"
+                    newGhost = "  → $res"
+                }
             }
-            lower.startsWith("open ") || lower.startsWith("info ") -> {
-                val arg = raw.substring(5).trim()
+            appVerb != null -> {
+                val arg = rawExact.substring(appVerb.length).trim()
                 val matches = onAppCompletions(arg)
-                if (matches.isNotEmpty()) "match -> ${matches.take(4).joinToString(" | ")}" else null
+                if (matches.isNotEmpty()) {
+                    val best = matches[0]
+                    preview = "match -> ${matches.take(4).joinToString(" | ")}"
+                    newAccept = "$appVerb$best"
+                    newGhost = if (arg.isNotEmpty() && best.startsWith(arg, ignoreCase = true) && best.length > arg.length) {
+                        best.substring(arg.length)
+                    } else if (arg.isEmpty()) {
+                        best
+                    } else {
+                        "  → $best"
+                    }
+                }
             }
             else -> {
-                val matches = mergedCompletions().filter { it.startsWith(lower) && it != lower }
-                if (matches.isNotEmpty()) "hint -> ${matches.take(4).joinToString(" | ")}" else null
+                val cmdMatches = mergedCompletions().filter { it.startsWith(lower) && it.trim() != lower }
+                val bareWord = !lower.contains(' ') && lower.length >= 2
+                if (cmdMatches.isNotEmpty()) {
+                    val best = cmdMatches[0]
+                    preview = "hint -> ${cmdMatches.take(4).joinToString(" | ")}"
+                    newAccept = best
+                    newGhost = if (best.startsWith(rawExact, ignoreCase = true) && best.length > rawExact.length) {
+                        best.substring(rawExact.length)
+                    } else if (best.trim() != lower) {
+                        "  → ${best.trim()}"
+                    } else ""
+                } else if (bareWord) {
+                    val appMatches = onAppCompletions(raw)
+                    if (appMatches.isNotEmpty()) {
+                        val bestApp = appMatches[0]
+                        preview = "app -> ${appMatches.take(4).joinToString(" | ")}"
+                        newAccept = "open $bestApp"
+                        newGhost = "  → open $bestApp"
+                    } else {
+                        val subMatches = mergedCompletions().filter { it.contains(lower) && it.trim() != lower }
+                        if (subMatches.isNotEmpty()) {
+                            val bestSub = subMatches[0]
+                            preview = "hint -> ${subMatches.take(4).joinToString(" | ")}"
+                            newAccept = bestSub
+                            newGhost = "  → ${bestSub.trim()}"
+                        }
+                    }
+                }
             }
         }
+
         val nextText = preview.orEmpty()
         if (previewLine.text.toString() != nextText) previewLine.text = nextText
+        val ghostChanged = ghostText != newGhost || ghostAcceptText != newAccept
+        ghostText = newGhost
+        ghostAcceptText = newAccept
+        if (ghostChanged) renderPrompt()
     }
 
     private fun scrollToBottomIfAway() {
@@ -980,11 +1055,27 @@ class TerminalView(
     private fun handleTabComplete() {
         val raw = currentInput.toString()
         val lower = raw.lowercase(java.util.Locale.ROOT)
+        if (isSensitiveInput(lower.trim())) return
+
+        // Accept inline Fish/PowerShell ghost suggestion directly when cursor is at end
+        val accept = ghostAcceptText
+        if (cursorIndex == currentInput.length && !accept.isNullOrBlank()) {
+            currentInput.clear()
+            currentInput.append(accept)
+            cursorIndex = currentInput.length
+            ghostText = ""
+            ghostAcceptText = null
+            renderPrompt()
+            schedulePreview()
+            return
+        }
+
         val verbPrefix = when {
             lower.startsWith("open ") -> "open "
             lower.startsWith("info ") -> "info "
             lower.startsWith("gate ") -> "gate "
             lower.startsWith("allow ") -> "allow "
+            lower.startsWith("allow-temp ") -> "allow-temp "
             else -> null
         }
         if (verbPrefix != null) {
@@ -1480,6 +1571,10 @@ class TerminalView(
             val s = sb.length
             sb.append(after)
             sb.setSpan(ForegroundColorSpan(ScarletPalette.TEXT_MAIN), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        } else if (previewEnabled && safeIdx == currentInput.length && ghostText.isNotEmpty() && !isSensitiveInput(currentInput.toString().trim().lowercase(java.util.Locale.ROOT))) {
+            val gs = sb.length
+            sb.append(ghostText)
+            sb.setSpan(ForegroundColorSpan(ScarletPalette.TEXT_DIM), gs, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
 
         promptView.text = sb

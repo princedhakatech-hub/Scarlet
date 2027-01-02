@@ -272,7 +272,7 @@ object ScarletUpdater {
         } catch (_: Throwable) {
             return Result.Failed("cannot read local package info")
         }
-        val localVersionName = pkgInfo.versionName ?: "0.0.40"
+        val localVersionName = pkgInfo.versionName ?: "0.0.41"
         val localVersionCode = pkgInfo.longVersionCode
 
         if (isCancelled()) return Result.Cancelled

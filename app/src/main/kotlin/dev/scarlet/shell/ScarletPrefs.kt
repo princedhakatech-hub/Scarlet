@@ -22,7 +22,7 @@ class ScarletPrefs(context: Context) {
         // Excludes visually ambiguous characters (0/O, 1/l/I)
         const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
         private const val KEY_CONFIG_VERSION = "config_version"
-        private const val CURRENT_CONFIG_VERSION = 4
+        private const val CURRENT_CONFIG_VERSION = 5
 
         val DEFAULT_GATED_PACKAGES: Set<String> = setOf(
             "com.instagram.android",
@@ -130,8 +130,17 @@ class ScarletPrefs(context: Context) {
             if (safeString(KEY_LAST_PRESET, "").trim().lowercase() == "focus") {
                 ed.putString(KEY_LAST_PRESET, "")
             }
-            ed.putInt(KEY_CONFIG_VERSION, CURRENT_CONFIG_VERSION)
             ed.apply()
+        }
+        if (ver < 5) {
+            // v0.0.41 rescue migration: restore visual defaults turned OFF by old v0.0.38 presets
+            // (NEVER touches gated_packages, autoGateGames, challengeLength, or relockPolicy!)
+            prefs.edit()
+                .putBoolean(KEY_PRISM_BG, true)
+                .putBoolean(KEY_PREVIEW_BAR, true)
+                .putBoolean(KEY_CMD_TIMESTAMPS, true)
+                .putInt(KEY_CONFIG_VERSION, CURRENT_CONFIG_VERSION)
+                .apply()
         }
     }
 

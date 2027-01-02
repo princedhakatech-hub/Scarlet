@@ -188,7 +188,7 @@ class ScarletConfigView(
             onSettingsChanged()
             rebuild()
         }
-        addBoolRow("live preview bar", "inline calc, alias & fuzzy match strip", prefs.previewBarEnabled) {
+        addBoolRow("inline suggestions", "ghost text after cursor + match strip", prefs.previewBarEnabled) {
             prefs.previewBarEnabled = !prefs.previewBarEnabled
             onSettingsChanged()
             rebuild()

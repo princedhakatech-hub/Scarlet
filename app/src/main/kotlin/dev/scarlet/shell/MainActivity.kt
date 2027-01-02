@@ -263,7 +263,7 @@ class MainActivity : Activity() {
                 terminalView.showPostUpdateBanner(null)
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.40"
+                }.getOrNull() ?: "0.0.41"
                 openReleaseChangelog(targetTag = "v$curVer")
             },
             onDismissPostUpdate = {
@@ -312,7 +312,7 @@ class MainActivity : Activity() {
             onOpenChangelog = {
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.40"
+                }.getOrNull() ?: "0.0.41"
                 val tag = availableUpdateTag ?: "v$curVer"
                 val url = if (availableUpdateTag != null) availableUpdateHtmlUrl else null
                 openReleaseChangelog(targetTag = tag, candidateUrl = url)
@@ -387,7 +387,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.40"
+        }.getOrNull() ?: "0.0.41"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -3166,7 +3166,7 @@ class MainActivity : Activity() {
     private fun openReleaseChangelog(targetTag: String? = null, candidateUrl: String? = null) {
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.40"
+        }.getOrNull() ?: "0.0.41"
         val url = ScarletUpdater.validateReleaseUrl(candidateUrl, targetTag ?: "v$curVer")
         if (url == null) {
             terminalView.appendOutput("[err] invalid release changelog URL")
@@ -3185,7 +3185,7 @@ class MainActivity : Activity() {
         val cached = ScarletUpdater.cachedReleaseSummary(prefs)
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.40"
+        }.getOrNull() ?: "0.0.41"
         if (cached != null) {
             val (tag, bullets, url) = cached
             terminalView.appendOutput("release notes ($tag):")
