@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -99,6 +100,8 @@ class MainActivity : Activity() {
     @Volatile private var autoCheckRunning = false
     @Volatile private var destroyedFlag = false
     private var availableUpdateTag: String? = null
+    private var availableUpdateHtmlUrl: String? = null
+    private var postUpdateHideTask: Runnable? = null
     private var pendingInstallAfterPerm = false
     private var backCallback: OnBackInvokedCallback? = null
 
@@ -249,6 +252,19 @@ class MainActivity : Activity() {
                 if (availableUpdateTag != null) {
                     startInAppUpdate(checkOnly = false, bypassCache = false, skipConfirm = true)
                 }
+            },
+            onTapUpdateLog = {
+                openReleaseChangelog(targetTag = availableUpdateTag, candidateUrl = availableUpdateHtmlUrl)
+            },
+            onTapPostUpdateLog = {
+                val curVer = runCatching {
+                    packageManager.getPackageInfo(packageName, 0).versionName
+                }.getOrNull() ?: "0.0.37"
+                openReleaseChangelog(targetTag = "v$curVer")
+            },
+            onDismissPostUpdate = {
+                postUpdateHideTask?.let { handler.removeCallbacks(it) }
+                postUpdateHideTask = null
             }
         )
 
@@ -278,6 +294,14 @@ class MainActivity : Activity() {
                 } else {
                     startInAppUpdate(checkOnly = true, bypassCache = true, skipConfirm = true)
                 }
+            },
+            onOpenChangelog = {
+                val curVer = runCatching {
+                    packageManager.getPackageInfo(packageName, 0).versionName
+                }.getOrNull() ?: "0.0.37"
+                val tag = availableUpdateTag ?: "v$curVer"
+                val url = if (availableUpdateTag != null) availableUpdateHtmlUrl else null
+                openReleaseChangelog(targetTag = tag, candidateUrl = url)
             },
             onRequireGate = { token ->
                 when {
@@ -363,7 +387,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.36"
+        }.getOrNull() ?: "0.0.37"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -372,6 +396,8 @@ class MainActivity : Activity() {
         val prevVer = prefs.lastInstalledVersion
         if (prevVer.isNotEmpty() && prevVer != verName) {
             terminalView.appendOutput("[ok] updated v$prevVer -> v$verName")
+            terminalView.appendOutput("tip: view full changelog anytime via `update log` or `config -> SYS`")
+            showPostUpdateBannerTimed("v$verName")
         }
         prefs.lastInstalledVersion = verName
         terminalView.appendOutput("type `commands` (or `help`) • `config` • swipe left-edge for drawer")
@@ -652,6 +678,8 @@ class MainActivity : Activity() {
         handler.removeCallbacks(blinkTask)
         handler.removeCallbacks(telemetryTask)
         handler.removeCallbacks(hudTicker)
+        postUpdateHideTask?.let { handler.removeCallbacks(it) }
+        postUpdateHideTask = null
         super.onPause()
     }
 
@@ -667,6 +695,8 @@ class MainActivity : Activity() {
         handler.removeCallbacks(blinkTask)
         handler.removeCallbacks(telemetryTask)
         handler.removeCallbacks(hudTicker)
+        postUpdateHideTask?.let { handler.removeCallbacks(it) }
+        postUpdateHideTask = null
         runCatching { unregisterReceiver(screenOffReceiver) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             backCallback?.let { runCatching { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) } }
@@ -1467,6 +1497,7 @@ class MainActivity : Activity() {
                     "check" -> startInAppUpdate(checkOnly = true, bypassCache = false, skipConfirm = true)
                     "fresh" -> startInAppUpdate(checkOnly = true, bypassCache = true, skipConfirm = true)
                     "yes" -> startInAppUpdate(checkOnly = false, bypassCache = false, skipConfirm = true)
+                    "log" -> handleUpdateLogCommand()
                     else -> startInAppUpdate(checkOnly = true, bypassCache = false, skipConfirm = false)
                 }
             }
@@ -2808,17 +2839,19 @@ class MainActivity : Activity() {
                     when (outcome) {
                         is ScarletUpdater.Result.UpdateAvailable -> {
                             availableUpdateTag = outcome.version
+                            availableUpdateHtmlUrl = outcome.htmlUrl.ifBlank { null }
                             val sizeSuffix = outcome.sizeLabel.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: ""
                             terminalView.updateUpdateBanner(outcome.version, outcome.sizeLabel)
                             if (!prefs.isLocked) {
                                 terminalView.appendOutput(
-                                    "[update] ${outcome.version}$sizeSuffix available — tap banner or type `update`"
+                                    "[update] ${outcome.version}$sizeSuffix available — tap banner, [LOG], or type `update`"
                                 )
                             }
                             if (configView.visibility == View.VISIBLE) configView.rebuild()
                         }
                         is ScarletUpdater.Result.UpToDate -> {
                             availableUpdateTag = null
+                            availableUpdateHtmlUrl = null
                             terminalView.updateUpdateBanner(null)
                             if (configView.visibility == View.VISIBLE) configView.rebuild()
                         }
@@ -2977,6 +3010,7 @@ class MainActivity : Activity() {
             when (outcome) {
                 is ScarletUpdater.Result.UpdateAvailable -> {
                     availableUpdateTag = outcome.version
+                    availableUpdateHtmlUrl = outcome.htmlUrl.ifBlank { null }
                     terminalView.updateUpdateBanner(outcome.version, outcome.sizeLabel)
                     if (askConfirm && !isLockVisible()) {
                         pendingConfirmCmd = "__UPDATE_EXEC__"
@@ -2988,6 +3022,7 @@ class MainActivity : Activity() {
                 }
                 is ScarletUpdater.Result.UpToDate -> {
                     availableUpdateTag = null
+                    availableUpdateHtmlUrl = null
                     terminalView.updateUpdateBanner(null)
                     if (configView.visibility == View.VISIBLE) configView.rebuild()
                 }
@@ -2997,6 +3032,7 @@ class MainActivity : Activity() {
                 }
                 is ScarletUpdater.Result.InstalledLaunched -> {
                     availableUpdateTag = null
+                    availableUpdateHtmlUrl = null
                     pendingInstallAfterPerm = false
                     terminalView.appendOutput("installing ${outcome.version} via PackageInstaller...")
                     if (configView.visibility == View.VISIBLE) configView.rebuild()
@@ -3006,6 +3042,52 @@ class MainActivity : Activity() {
                 }
                 is ScarletUpdater.Result.Cancelled -> Unit
             }
+        }
+    }
+
+    private fun showPostUpdateBannerTimed(version: String) {
+        postUpdateHideTask?.let { handler.removeCallbacks(it) }
+        terminalView.showPostUpdateBanner(version)
+        val task = Runnable {
+            postUpdateHideTask = null
+            if (!destroyedFlag) terminalView.showPostUpdateBanner(null)
+        }
+        postUpdateHideTask = task
+        handler.postDelayed(task, 15_000L)
+    }
+
+    private fun openReleaseChangelog(targetTag: String? = null, candidateUrl: String? = null) {
+        val curVer = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull() ?: "0.0.37"
+        val url = ScarletUpdater.validateReleaseUrl(candidateUrl, targetTag ?: "v$curVer")
+        if (url == null) {
+            terminalView.appendOutput("[err] invalid release changelog URL")
+            return
+        }
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            terminalView.appendOutput("[ok] opening changelog: $url")
+        }.onFailure {
+            terminalView.appendOutput("[err] no browser available to open $url")
+        }
+    }
+
+    private fun handleUpdateLogCommand() {
+        val cached = ScarletUpdater.cachedReleaseSummary(prefs)
+        val curVer = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull() ?: "0.0.37"
+        if (cached != null) {
+            val (tag, bullets, url) = cached
+            terminalView.appendOutput("release notes ($tag):")
+            bullets.forEach { b -> terminalView.appendOutput("  • $b") }
+            terminalView.appendOutput("full log: $url")
+            openReleaseChangelog(targetTag = tag, candidateUrl = url)
+        } else {
+            val tag = availableUpdateTag ?: "v$curVer"
+            openReleaseChangelog(targetTag = tag, candidateUrl = availableUpdateHtmlUrl)
         }
     }
 

@@ -14,7 +14,7 @@ namespace scarlet_core
 //   6 = ACTION_CLEAR           (clear terminal scrollback)
 //   7 = ACTION_OPEN_APP        (payload: exact-cased app query)
 //   8 = ACTION_UNKNOWN         (payload: error/usage message)
-//   9 = ACTION_UPDATE          (payload: "install" | "yes" | "check" | "fresh")
+//   9 = ACTION_UPDATE          (payload: "install" | "yes" | "check" | "fresh" | "log")
 //  10 = ACTION_APPS            (payload: optional filter query)
 //  11 = ACTION_SETTINGS        (bare Android Settings)
 //  12 = ACTION_SETTINGS_PANEL  (payload: "wifi"|"bt"|"data"|"dnd"|"display"|"sound")
@@ -197,7 +197,7 @@ fn pack_prefixed(action: u64, prefix: [u8], src: [u8], mut out: [u8]) -> u64 {
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.36", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.37", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
@@ -492,6 +492,9 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         }
         if eq_bytes_ci(tok1, "update") {
             return pack(9u64, "install", mut out)
+        }
+        if eq_bytes_ci(tok1, "changelog") {
+            return pack(9u64, "log", mut out)
         }
         if eq_bytes_ci(tok1, "relock") {
             return pack(17u64, "status", mut out)
@@ -806,7 +809,10 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
         if rest2.len() == 0u64 && (eq_bytes_ci(tok2, "-y") || eq_bytes_ci(tok2, "now")) {
             return pack(9u64, "yes", mut out)
         }
-        return pack(8u64, "usage: update [-y | now | check [--fresh]]", mut out)
+        if rest2.len() == 0u64 && (eq_bytes_ci(tok2, "log") || eq_bytes_ci(tok2, "notes") || eq_bytes_ci(tok2, "changelog")) {
+            return pack(9u64, "log", mut out)
+        }
+        return pack(8u64, "usage: update [-y | now | check [--fresh] | log]", mut out)
     }
 
     pack(8u64, "unknown command (try: help)", mut out)
@@ -1180,6 +1186,15 @@ test "open preserves payload casing and locklen validates bounds" {
     let up_now = scarlet_route("update now", mut out)
     assert (up_now >> 32u64) == 9u64
     assert eq_bytes_exact(out[0u64..(up_now & 0xFFFF_FFFFu64)], "yes")
+    let up_log = scarlet_route("update log", mut out)
+    assert (up_log >> 32u64) == 9u64
+    assert eq_bytes_exact(out[0u64..(up_log & 0xFFFF_FFFFu64)], "log")
+    let up_notes = scarlet_route("update notes", mut out)
+    assert (up_notes >> 32u64) == 9u64
+    assert eq_bytes_exact(out[0u64..(up_notes & 0xFFFF_FFFFu64)], "log")
+    let up_cl = scarlet_route("changelog", mut out)
+    assert (up_cl >> 32u64) == 9u64
+    assert eq_bytes_exact(out[0u64..(up_cl & 0xFFFF_FFFFu64)], "log")
     assert (scarlet_route("commands", mut out) >> 32u64) == 51u64
     assert (scarlet_route("cmds", mut out) >> 32u64) == 51u64
     let cm_3 = scarlet_route("commands 3", mut out)

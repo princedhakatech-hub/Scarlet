@@ -352,6 +352,7 @@ object ScarletNative {
                 "display" -> RouteResult(ACTION_SETTINGS_PANEL, "display", false)
                 "sound" -> RouteResult(ACTION_SETTINGS_PANEL, "sound", false)
                 "update" -> RouteResult(ACTION_UPDATE, "install", false)
+                "changelog" -> RouteResult(ACTION_UPDATE, "log", false)
                 "relock" -> RouteResult(ACTION_RELOCK, "status", false)
                 "open" -> RouteResult(ACTION_UNKNOWN, "usage: open <app>", false)
                 "torch", "flash" -> RouteResult(ACTION_TORCH_TOGGLE, "", false)
@@ -485,7 +486,8 @@ object ScarletNative {
                 t2 == "check" && parts.size == 3 && rest2.equals("--fresh", true) -> RouteResult(ACTION_UPDATE, "fresh", false)
                 t2 == "--fresh" && parts.size == 2 -> RouteResult(ACTION_UPDATE, "fresh", false)
                 (t2 == "-y" || t2 == "now") && parts.size == 2 -> RouteResult(ACTION_UPDATE, "yes", false)
-                else -> RouteResult(ACTION_UNKNOWN, "usage: update [-y | now | check [--fresh]]", false)
+                t2 in setOf("log", "notes", "changelog") && parts.size == 2 -> RouteResult(ACTION_UPDATE, "log", false)
+                else -> RouteResult(ACTION_UNKNOWN, "usage: update [-y | now | check [--fresh] | log]", false)
             }
             else -> if (isRecipeDotCmd(t1)) RouteResult(ACTION_CMD, "exec:$trimmed", false)
             else RouteResult(ACTION_UNKNOWN, "unknown command (try: help)", false)

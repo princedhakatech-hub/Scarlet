@@ -37,6 +37,8 @@ import java.util.Locale
 object ScarletUpdater {
 
     const val RELEASES_API_URL = "https://api.github.com/repos/princedhakatech-hub/Scarlet/releases/latest"
+    const val RELEASES_BASE_URL = "https://github.com/princedhakatech-hub/Scarlet/releases/"
+    const val RELEASES_TAG_BASE_URL = "https://github.com/princedhakatech-hub/Scarlet/releases/tag/"
     private const val MAX_REDIRECTS = 6
     private const val MAX_APK_BYTES = 50L * 1024L * 1024L // 50 MB hard safety cap
     private const val MIN_FREE_BYTES = 10L * 1024L * 1024L
@@ -58,7 +60,8 @@ object ScarletUpdater {
         val apkUrl: String,
         val apkSizeBytes: Long,
         val sha256: String,
-        val bullets: List<String>
+        val bullets: List<String>,
+        val htmlUrl: String = ""
     ) {
         val displayVersion: String get() = normalizeTag(tagName)
         val formattedSize: String get() = formatSizeMb(apkSizeBytes)
@@ -66,7 +69,11 @@ object ScarletUpdater {
 
     sealed class Result {
         data object UpToDate : Result()
-        data class UpdateAvailable(val version: String, val sizeLabel: String = "") : Result()
+        data class UpdateAvailable(
+            val version: String,
+            val sizeLabel: String = "",
+            val htmlUrl: String = ""
+        ) : Result()
         data object Cancelled : Result()
         data class InstalledLaunched(val version: String) : Result()
         data class NeedsInstallPermission(val version: String) : Result()
@@ -109,6 +116,42 @@ object ScarletUpdater {
     fun normalizeTag(raw: String): String {
         val cleaned = raw.trim().trimEnd('/').removePrefix("v").removePrefix("V")
         return if (cleaned.isBlank()) "v0.0.0" else "v$cleaned"
+    }
+
+    /**
+     * Fail-closed GitHub release URL validator: only permits official Scarlet
+     * releases URLs (`https://github.com/princedhakatech-hub/Scarlet/releases/...`).
+     */
+    fun validateReleaseUrl(rawUrl: String?, fallbackTag: String? = null): String? {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isNotEmpty() &&
+            trimmed.startsWith(RELEASES_BASE_URL, ignoreCase = false) &&
+            !trimmed.any { it.isWhitespace() || it == '@' || it == '\\' }
+        ) {
+            return trimmed
+        }
+        val tag = fallbackTag?.trim().orEmpty()
+        if (tag.isNotEmpty()) {
+            val safeTag = normalizeTag(tag).filter { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' }
+            if (safeTag.length >= 2) {
+                return "$RELEASES_TAG_BASE_URL$safeTag"
+            }
+        }
+        return null
+    }
+
+    /** Returns cached `(tag, bullets, validatedHtmlUrl)` when available offline. */
+    fun cachedReleaseSummary(prefs: ScarletPrefs): Triple<String, List<String>, String>? {
+        val raw = prefs.cachedUpdateJson
+        if (raw.isBlank()) return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val tag = obj.optString("tag_name", "").trim()
+            if (tag.isBlank()) return@runCatching null
+            val body = obj.optString("body", "")
+            val url = validateReleaseUrl(obj.optString("html_url", ""), tag) ?: return@runCatching null
+            Triple(normalizeTag(tag), parseBullets(body, maxItems = 8), url)
+        }.getOrNull()
     }
 
     fun formatSizeMb(bytes: Long): String {
@@ -201,13 +244,15 @@ object ScarletUpdater {
         val host = runCatching { URL(apkUrl).host }.getOrDefault("")
         if (!isAllowedHost(host)) return null
 
+        val rawHtmlUrl = obj.optString("html_url", "").trim()
         return ReleaseInfo(
             tagName = tagName,
             apkName = apkName,
             apkUrl = apkUrl,
             apkSizeBytes = apkSize,
             sha256 = extractSha256(body),
-            bullets = parseBullets(body)
+            bullets = parseBullets(body),
+            htmlUrl = validateReleaseUrl(rawHtmlUrl, tagName).orEmpty()
         )
     }
 
@@ -227,7 +272,7 @@ object ScarletUpdater {
         } catch (_: Throwable) {
             return Result.Failed("cannot read local package info")
         }
-        val localVersionName = pkgInfo.versionName ?: "0.0.36"
+        val localVersionName = pkgInfo.versionName ?: "0.0.37"
         val localVersionCode = pkgInfo.longVersionCode
 
         if (isCancelled()) return Result.Cancelled
@@ -269,7 +314,7 @@ object ScarletUpdater {
 
         if (checkOnly) {
             if (!promptMode) onLog("run `update` to download & install")
-            return Result.UpdateAvailable(info.displayVersion, info.formattedSize)
+            return Result.UpdateAvailable(info.displayVersion, info.formattedSize, info.htmlUrl)
         }
 
         if (info.apkSizeBytes > MAX_APK_BYTES) {

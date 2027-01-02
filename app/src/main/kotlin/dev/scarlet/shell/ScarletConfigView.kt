@@ -26,6 +26,7 @@ class ScarletConfigView(
     private val onOpenSetup: () -> Unit,
     private val availableUpdateProvider: () -> String? = { null },
     private val onUpdateAction: () -> Unit = {},
+    private val onOpenChangelog: () -> Unit = {},
     private val onRequireGate: (String) -> Unit = {},
     private val onSoundPreview: () -> Unit = {},
     private val onRunCommand: (String) -> Unit = {},
@@ -385,6 +386,10 @@ class ScarletConfigView(
                 onClose()
                 onUpdateAction()
             }
+        }
+        addOptionRow("release changelog", "view full changes on GitHub", "LOG", ScarletPalette.TEXT_MAIN) {
+            onClose()
+            onOpenChangelog()
         }
 
         addOptionRow("onboarding wizard", "review permissions & setup checklist", "SETUP", ScarletPalette.TEXT_MAIN) { onOpenSetup() }

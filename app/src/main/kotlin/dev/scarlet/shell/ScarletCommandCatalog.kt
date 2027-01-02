@@ -447,10 +447,10 @@ object ScarletCommandCatalog {
 
         // [9] System, Backup & Updates
         CommandEntry(
-            name = "update", args = "[check|fresh|-y]", aliases = emptyList(), badge = Badge.INSTANT,
-            summary = "Check GitHub Releases & self-update with SHA-256 + cert check.",
-            example = "update", example2 = "update check --fresh",
-            categoryId = 9, keywords = listOf("upgrade", "release", "apk", "version"), actionCodes = listOf(9)
+            name = "update", args = "[check|fresh|-y|log]", aliases = listOf("changelog"), badge = Badge.INSTANT,
+            summary = "Check GitHub Releases, view full changelog, or self-update safely.",
+            example = "update", example2 = "update log",
+            categoryId = 9, keywords = listOf("upgrade", "release", "apk", "version", "changelog", "notes"), actionCodes = listOf(9)
         ),
         CommandEntry(
             name = "stats", args = "", aliases = emptyList(), badge = Badge.INSTANT,

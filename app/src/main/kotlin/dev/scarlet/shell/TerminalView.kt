@@ -42,7 +42,10 @@ class TerminalView(
     private val onOpenConfig: () -> Unit = {},
     private val onOpenGuide: () -> Unit = {},
     private val onLockNow: () -> Unit = {},
-    private val onTapUpdate: () -> Unit = {}
+    private val onTapUpdate: () -> Unit = {},
+    private val onTapUpdateLog: () -> Unit = {},
+    private val onTapPostUpdateLog: () -> Unit = {},
+    private val onDismissPostUpdate: () -> Unit = {}
 ) : LinearLayout(context) {
 
     enum class SpanRole {
@@ -93,7 +96,13 @@ class TerminalView(
     private val tabAddBtn: TextView
     private val tabDivider: View
     private val hudBanner: TextView
-    private val updateBanner: TextView
+    private val updateBanner: LinearLayout
+    private val updateInstallText: TextView
+    private val updateLogBtn: TextView
+    private val postUpdateBanner: LinearLayout
+    private val postUpdateText: TextView
+    private val postUpdateLogBtn: TextView
+    private val postUpdateCloseBtn: TextView
     private val consoleHost: FrameLayout
     private val prismBgView: ImageView
     private val scrollView: ScrollView
@@ -180,7 +189,7 @@ class TerminalView(
         "hotspot", "hotspot on", "hotspot off", "airplane", "location", "gps",
         "dnd", "display", "sound", "kb code", "kb shell", "kb sound ", "kb popup ", "kb status", "ime setup",
         "settings", "settings home", "exit-launcher",
-        "update", "update -y", "update now", "update check", "update check --fresh",
+        "update", "update -y", "update now", "update check", "update check --fresh", "update log", "update notes", "update changelog", "changelog",
         "alias ", "aliases", "unalias ", "macro ", "macros", "unmacro ",
         "g ", "yt ", "map ", "url ", "qr ", "export", "import",
         "script new ", "script list", "script edit ", "script run ", "script rm ",
@@ -271,17 +280,82 @@ class TerminalView(
         }
         addView(hudBanner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // Tappable brushed-gold update bar — GONE when up to date!
-        updateBanner = TextView(context).apply {
-            typeface = ScarletPalette.MONO_BOLD
-            textSize = 10.5f
-            setPadding(dp(16f), dp(6f), dp(16f), dp(6f))
-            setTextColor(ScarletPalette.AMBER_WARN)
+        // Split amber update bar: left installs, right [LOG] opens GitHub release changelog — GONE when up to date!
+        updateBanner = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16f), dp(4f), dp(12f), dp(4f))
             setBackgroundColor(ScarletPalette.KEY_BG)
             visibility = View.GONE
+        }
+        updateInstallText = TextView(context).apply {
+            typeface = ScarletPalette.MONO_BOLD
+            textSize = 10.5f
+            setTextColor(ScarletPalette.AMBER_WARN)
+            setPadding(0, dp(3f), dp(8f), dp(3f))
             setOnClickListener { onTapUpdate() }
         }
+        updateLogBtn = TextView(context).apply {
+            text = "LOG"
+            typeface = ScarletPalette.MONO_BOLD
+            textSize = 10f
+            setTextColor(ScarletPalette.AMBER_WARN)
+            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+            background = ScarletPalette.boxDrawable(
+                fill = ScarletPalette.BLACK,
+                stroke = ScarletPalette.AMBER_WARN,
+                strokePx = dpMin1(1f),
+                radiusPx = ScarletPalette.dpF(context, 3f)
+            )
+            setOnClickListener { onTapUpdateLog() }
+        }
+        updateBanner.addView(updateInstallText, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        updateBanner.addView(updateLogBtn, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         addView(updateBanner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        // Temporary post-update confirmation strip (auto-hides after 15s, or tap [×])
+        postUpdateBanner = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16f), dp(4f), dp(10f), dp(4f))
+            setBackgroundColor(ScarletPalette.KEY_BG)
+            visibility = View.GONE
+        }
+        postUpdateText = TextView(context).apply {
+            typeface = ScarletPalette.MONO_BOLD
+            textSize = 10.5f
+            setTextColor(ScarletPalette.EMERALD_OK)
+            setPadding(0, dp(3f), dp(8f), dp(3f))
+        }
+        postUpdateLogBtn = TextView(context).apply {
+            text = "FULL LOG"
+            typeface = ScarletPalette.MONO_BOLD
+            textSize = 10f
+            setTextColor(ScarletPalette.EMERALD_OK)
+            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+            background = ScarletPalette.boxDrawable(
+                fill = ScarletPalette.BLACK,
+                stroke = ScarletPalette.EMERALD_OK,
+                strokePx = dpMin1(1f),
+                radiusPx = ScarletPalette.dpF(context, 3f)
+            )
+            setOnClickListener { onTapPostUpdateLog() }
+        }
+        postUpdateCloseBtn = TextView(context).apply {
+            text = "×"
+            typeface = ScarletPalette.MONO_BOLD
+            textSize = 13f
+            setTextColor(ScarletPalette.TEXT_MUTED)
+            setPadding(dp(10f), dp(1f), dp(4f), dp(1f))
+            setOnClickListener {
+                postUpdateBanner.visibility = View.GONE
+                onDismissPostUpdate()
+            }
+        }
+        postUpdateBanner.addView(postUpdateText, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        postUpdateBanner.addView(postUpdateLogBtn, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        postUpdateBanner.addView(postUpdateCloseBtn, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        addView(postUpdateBanner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         // Host FrameLayout keeps subtle Scarlet Prism behind scrollback ONLY (never behind keyboard!)
         consoleHost = FrameLayout(context).apply {
@@ -644,11 +718,37 @@ class TerminalView(
         if (version.isNullOrBlank()) {
             updateBanner.visibility = View.GONE
         } else {
-            val sz = if (sizeLabel.isNotBlank()) " ($sizeLabel)" else ""
-            updateBanner.text = "UPDATE -> $version$sz   [TAP TO INSTALL]"
-            updateBanner.setTextColor(ScarletPalette.AMBER_WARN)
+            val sz = if (sizeLabel.isNotBlank()) " · $sizeLabel" else ""
+            updateInstallText.text = "UPDATE -> $version$sz  [INSTALL]"
+            updateInstallText.setTextColor(ScarletPalette.AMBER_WARN)
+            updateLogBtn.setTextColor(ScarletPalette.AMBER_WARN)
+            updateLogBtn.background = ScarletPalette.boxDrawable(
+                fill = ScarletPalette.BLACK,
+                stroke = ScarletPalette.AMBER_WARN,
+                strokePx = dpMin1(1f),
+                radiusPx = ScarletPalette.dpF(context, 3f)
+            )
             updateBanner.setBackgroundColor(ScarletPalette.KEY_BG)
             updateBanner.visibility = View.VISIBLE
+        }
+    }
+
+    fun showPostUpdateBanner(version: String?) {
+        if (version.isNullOrBlank()) {
+            postUpdateBanner.visibility = View.GONE
+        } else {
+            postUpdateText.text = "UPDATED -> $version"
+            postUpdateText.setTextColor(ScarletPalette.EMERALD_OK)
+            postUpdateLogBtn.setTextColor(ScarletPalette.EMERALD_OK)
+            postUpdateLogBtn.background = ScarletPalette.boxDrawable(
+                fill = ScarletPalette.BLACK,
+                stroke = ScarletPalette.EMERALD_OK,
+                strokePx = dpMin1(1f),
+                radiusPx = ScarletPalette.dpF(context, 3f)
+            )
+            postUpdateCloseBtn.setTextColor(ScarletPalette.TEXT_MUTED)
+            postUpdateBanner.setBackgroundColor(ScarletPalette.KEY_BG)
+            postUpdateBanner.visibility = View.VISIBLE
         }
     }
 
@@ -784,7 +884,24 @@ class TerminalView(
         hudBanner.setBackgroundColor(ScarletPalette.KEY_BG)
         hudBanner.setTextColor(ScarletPalette.AMBER_WARN)
         updateBanner.setBackgroundColor(ScarletPalette.KEY_BG)
-        updateBanner.setTextColor(ScarletPalette.AMBER_WARN)
+        updateInstallText.setTextColor(ScarletPalette.AMBER_WARN)
+        updateLogBtn.setTextColor(ScarletPalette.AMBER_WARN)
+        updateLogBtn.background = ScarletPalette.boxDrawable(
+            fill = ScarletPalette.BLACK,
+            stroke = ScarletPalette.AMBER_WARN,
+            strokePx = dpMin1(1f),
+            radiusPx = ScarletPalette.dpF(context, 3f)
+        )
+        postUpdateBanner.setBackgroundColor(ScarletPalette.KEY_BG)
+        postUpdateText.setTextColor(ScarletPalette.EMERALD_OK)
+        postUpdateLogBtn.setTextColor(ScarletPalette.EMERALD_OK)
+        postUpdateLogBtn.background = ScarletPalette.boxDrawable(
+            fill = ScarletPalette.BLACK,
+            stroke = ScarletPalette.EMERALD_OK,
+            strokePx = dpMin1(1f),
+            radiusPx = ScarletPalette.dpF(context, 3f)
+        )
+        postUpdateCloseBtn.setTextColor(ScarletPalette.TEXT_MUTED)
         hintDivider.setBackgroundColor(ScarletPalette.BORDER_DIM)
         scrollbackView.textSize = 13.5f * mult
         promptView.textSize = 14f * mult
