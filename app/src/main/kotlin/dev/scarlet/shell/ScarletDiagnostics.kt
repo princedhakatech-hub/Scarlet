@@ -7,7 +7,11 @@ import java.util.Locale
  * Formats mobile-width (38-42 cols) semantic OLED error cards with exact
  * `~~~~` caret underlines aligned directly under the offending token.
  *
- * Strictly zero third-party deps, zero logging of sensitive values.
+ * v0.0.33 audit upgrades:
+ * - Fixed bare-domain misclassification (example.com, github.com/..., localhost:8080 -> E105 BareUrl, never E202!).
+ * - Sliding viewport window in `format()` so long lines (>38 cols) keep exact caret alignment + true col number.
+ * - Added `diagnoseUnknownSubcommand()` for typo-aware subcommand hints (`cmd lss` -> `ls`, `kb sond` -> `sound`).
+ * - Strictly zero third-party deps, zero logging of sensitive values.
  */
 object ScarletDiagnostics {
 
@@ -29,8 +33,9 @@ object ScarletDiagnostics {
         "wget", "grep", "find", "chmod", "chown", "rm", "cp", "mv",
         "mkdir", "touch", "nano", "vim", "whoami", "uname", "top", "htop"
     )
-    private val BARE_URL_REGEX = Regex(
-        "^(https?://\\S+|www\\.\\S+|[a-z0-9-]+\\.(com|org|net|io|dev|in|app|co|ai|me|edu|gov)(/\\S*)?)$",
+    // Strict TLD allowlist — deliberately excludes recipe categories/names (.go, .tg, .pay, .mesh, .sh, .docs, .incog)
+    val BARE_URL_REGEX = Regex(
+        "^(https?://\\S+|www\\.\\S+|localhost(:[0-9]{1,5})?(/\\S*)?|[a-z0-9-]+\\.(com|org|net|io|dev|in|app|co|ai|me|edu|gov|xyz|uk|gg|tv|info|biz|online|site)(/\\S*)?)$",
         RegexOption.IGNORE_CASE
     )
     private val BARE_MATH_REGEX = Regex("^[0-9]+(\\.[0-9]+)?\\s*[+\\-*/%^]\\s*[0-9]+(\\.[0-9]+)?([+\\-*/%^().\\s0-9]*)$")
@@ -44,23 +49,39 @@ object ScarletDiagnostics {
         return TerminalView.RichLine(text = list.joinToString("") { it.text }, spans = list)
     }
 
-    /** Formats a single Diagnostic into compact mobile-friendly semantic RichLines. */
+    /** Formats a single Diagnostic into compact mobile-friendly semantic RichLines with sliding window. */
     fun format(d: Diagnostic): List<TerminalView.RichLine> {
         val out = mutableListOf<TerminalView.RichLine>()
-        val safeLine = d.inputLine.replace('\n', ' ').replace('\r', ' ').take(38)
-        val col = d.spanStart.coerceIn(0, safeLine.length)
-        val len = d.spanLen.coerceAtLeast(1).coerceAtMost((safeLine.length - col).coerceAtLeast(1))
+        val fullLine = d.inputLine.replace('\n', ' ').replace('\r', ' ').replace('\t', ' ')
+        val trueStart = d.spanStart.coerceIn(0, fullLine.length)
+        val trueLen = d.spanLen.coerceAtLeast(1).coerceAtMost((fullLine.length - trueStart).coerceAtLeast(1))
+        val colDisplay = trueStart + 1
+
+        // Sliding 36-col viewport window so carets ALWAYS align even on long commands
+        val maxCols = 36
+        val (displayLine, visStart, visLen) = if (fullLine.length <= maxCols) {
+            Triple(fullLine, trueStart, trueLen)
+        } else {
+            val winStart = (trueStart - 8).coerceIn(0, (fullLine.length - maxCols).coerceAtLeast(0))
+            val winEnd = (winStart + maxCols).coerceAtMost(fullLine.length)
+            val prefix = if (winStart > 0) "…" else ""
+            val suffix = if (winEnd < fullLine.length) "…" else ""
+            val slice = prefix + fullLine.substring(winStart, winEnd) + suffix
+            val vStart = (trueStart - winStart + prefix.length).coerceIn(0, (slice.length - 1).coerceAtLeast(0))
+            val vLen = trueLen.coerceAtMost((slice.length - vStart).coerceAtLeast(1))
+            Triple(slice, vStart, vLen)
+        }
 
         // Header: [Category] CODE · col N
         out += rline(
             seg("[${d.category}] ${d.code}", TerminalView.SpanRole.BADGE_GATED, true),
-            seg(" · col ${col + 1}", TerminalView.SpanRole.ALIAS)
+            seg(" · col $colDisplay", TerminalView.SpanRole.ALIAS)
         )
         // Echoed line + aligned ~~~~ caret underline
-        if (safeLine.isNotEmpty()) {
-            out += rline(seg("  $safeLine", TerminalView.SpanRole.CMD))
-            val pad = " ".repeat(2 + col)
-            val caret = "~".repeat(len)
+        if (displayLine.isNotEmpty()) {
+            out += rline(seg("  $displayLine", TerminalView.SpanRole.CMD))
+            val pad = " ".repeat(2 + visStart)
+            val caret = "~".repeat(visLen)
             out += rline(seg(pad + caret, TerminalView.SpanRole.HEADER, true))
         }
         // why:
@@ -176,22 +197,33 @@ object ScarletDiagnostics {
         val related = if (suggestions.isNotEmpty()) "man ${suggestions.first()} | commands" else "commands | help"
         return Diagnostic(
             code = "E101", category = "CommandNotFound",
-            inputLine = rawLine.trim(), spanStart = startCol, spanLen = firstTok.length,
+            inputLine = trimmed, spanStart = 0, spanLen = firstTok.length.coerceAtLeast(1),
             why = "'$firstTok' is not a built-in command, alias, macro, or recipe.",
             hint = hint,
             related = related
         )
     }
 
-    /** E201 UnseededPack or E202 RecipeNotFound for `<cat>.<name>` commands. */
+    /** E105 BareUrl / E201 UnseededPack / E202 RecipeNotFound for `<cat>.<name>` commands. */
     fun diagnoseMissingRecipe(rawLine: String, recipeId: String): Diagnostic {
+        val trimmed = rawLine.trim()
         val id = recipeId.trim().lowercase(Locale.ROOT)
+        // Catch bare domains like `example.com`, `github.com/user/repo`, `localhost:8080` BEFORE E202!
+        if (BARE_URL_REGEX.matches(trimmed) || BARE_URL_REGEX.matches(id)) {
+            return Diagnostic(
+                code = "E105", category = "BareUrl",
+                inputLine = trimmed, spanStart = 0, spanLen = trimmed.length.coerceAtLeast(1),
+                why = "looks like a web link, not a recipe.",
+                hint = "url $trimmed",
+                related = "man url"
+            )
+        }
         val pack = id.substringBefore('.')
-        val col = rawLine.lowercase(Locale.ROOT).indexOf(id).coerceAtLeast(0)
+        val col = trimmed.lowercase(Locale.ROOT).indexOf(id).coerceAtLeast(0)
         return if (pack in UNSEEDED_STARTER_PACKS) {
             Diagnostic(
                 code = "E201", category = "UnseededPack",
-                inputLine = rawLine.trim(), spanStart = col, spanLen = id.length,
+                inputLine = trimmed, spanStart = col, spanLen = id.length.coerceAtLeast(1),
                 why = "pack '$pack' is not loaded yet (only 'comm' auto-loads on day one).",
                 hint = "cmd seed $pack  (or: cmd seed all), then re-run $id",
                 related = "cmd cats | cmd ls"
@@ -199,7 +231,7 @@ object ScarletDiagnostics {
         } else {
             Diagnostic(
                 code = "E202", category = "RecipeNotFound",
-                inputLine = rawLine.trim(), spanStart = col, spanLen = id.length,
+                inputLine = trimmed, spanStart = col, spanLen = id.length.coerceAtLeast(1),
                 why = "'$id' is not in your recipes.json notebook.",
                 hint = "cmd add $id <type> \"<target>\"",
                 related = "cmd ls | cmd --help"
@@ -207,12 +239,37 @@ object ScarletDiagnostics {
         }
     }
 
+    /** E102 UnknownSubcommand — typo-aware hints for `cmd`, `kb`, `tab`, `script`, `clip`, etc. */
+    fun diagnoseUnknownSubcommand(
+        rawLine: String,
+        verb: String,
+        badSub: String,
+        validSubs: List<String>
+    ): Diagnostic {
+        val trimmed = rawLine.trim()
+        val col = trimmed.indexOf(badSub).coerceAtLeast(0)
+        val suggestions = suggestCommands(badSub.lowercase(Locale.ROOT), validSubs) { q, c -> kotlinFuzzyScore(q, c) }
+        val hint = if (suggestions.isNotEmpty()) {
+            "did you mean: $verb ${suggestions.joinToString(" | ")} ?"
+        } else {
+            "valid: ${validSubs.joinToString(" | ")}"
+        }
+        return Diagnostic(
+            code = "E102", category = "UnknownSubcommand",
+            inputLine = trimmed, spanStart = col, spanLen = badSub.length.coerceAtLeast(1),
+            why = "'$badSub' is not a valid subcommand for '$verb'.",
+            hint = hint,
+            related = "man $verb"
+        )
+    }
+
     /** E203 InvalidRecipeId */
     fun diagnoseInvalidRecipeId(rawLine: String, badId: String): Diagnostic {
-        val col = rawLine.indexOf(badId).coerceAtLeast(0)
+        val trimmed = rawLine.trim()
+        val col = trimmed.indexOf(badId).coerceAtLeast(0)
         return Diagnostic(
             code = "E203", category = "InvalidRecipeId",
-            inputLine = rawLine.trim(), spanStart = col, spanLen = badId.length,
+            inputLine = trimmed, spanStart = col, spanLen = badId.length.coerceAtLeast(1),
             why = "'$badId' is not a valid recipe ID (expected lowercase cat.name).",
             hint = "use letters/digits/dash + one dot (ex: work.mail)",
             related = "cmd --help"
@@ -221,10 +278,11 @@ object ScarletDiagnostics {
 
     /** E204 InvalidRecipeType */
     fun diagnoseInvalidRecipeType(rawLine: String, badType: String): Diagnostic {
-        val col = rawLine.indexOf(badType).coerceAtLeast(0)
+        val trimmed = rawLine.trim()
+        val col = trimmed.indexOf(badType).coerceAtLeast(0)
         return Diagnostic(
             code = "E204", category = "InvalidRecipeType",
-            inputLine = rawLine.trim(), spanStart = col, spanLen = badType.length,
+            inputLine = trimmed, spanStart = col, spanLen = badType.length.coerceAtLeast(1),
             why = "'$badType' is not a supported recipe type.",
             hint = "use: uri | share | shortcut | app | macro | sh",
             related = "cmd --help"
@@ -238,14 +296,15 @@ object ScarletDiagnostics {
         recipeId: String? = null,
         desc: String? = null
     ): Diagnostic {
+        val trimmed = rawLine.trim()
         val targetName = if (!desc.isNullOrBlank()) {
             val shortTitle = desc.substringBefore("—").trim()
             if (shortTitle.isNotEmpty()) "$shortTitle ($pkgOrQuery)" else pkgOrQuery
         } else {
             pkgOrQuery
         }
-        val col = if (recipeId != null) rawLine.indexOf(recipeId).coerceAtLeast(0) else rawLine.indexOf(pkgOrQuery).coerceAtLeast(0)
-        val len = (recipeId ?: pkgOrQuery).length.coerceAtLeast(1)
+        val token = recipeId ?: pkgOrQuery
+        val col = trimmed.indexOf(token).coerceAtLeast(0)
         val hint = if (recipeId != null) {
             "install it, or rebind: cmd add $recipeId app <pkg>"
         } else {
@@ -253,7 +312,7 @@ object ScarletDiagnostics {
         }
         return Diagnostic(
             code = "E401", category = "AppNotInstalled",
-            inputLine = rawLine.trim(), spanStart = col, spanLen = len,
+            inputLine = trimmed, spanStart = col, spanLen = token.length.coerceAtLeast(1),
             why = "$targetName is not installed on this device.",
             hint = hint,
             related = if (recipeId != null) "cmd cat $recipeId | apps" else "apps"
@@ -262,15 +321,16 @@ object ScarletDiagnostics {
 
     /** E301 MissingArgument */
     fun diagnoseMissingArg(rawLine: String, usageText: String): Diagnostic {
+        val trimmed = rawLine.trim()
         val clean = usageText.removePrefix("usage:").trim()
-        val verb = rawLine.trim().substringBefore(' ')
+        val verb = trimmed.substringBefore(' ')
         val catalogEntry = ScarletCommandCatalog.ENTRIES.firstOrNull {
             it.name.equals(verb, true) || it.aliases.any { a -> a.equals(verb, true) }
         }
         val ex = catalogEntry?.example?.takeIf { it.isNotBlank() }?.let { "ex: $it" } ?: clean
         return Diagnostic(
             code = "E301", category = "MissingArgument",
-            inputLine = rawLine.trim(), spanStart = 0, spanLen = verb.length.coerceAtLeast(1),
+            inputLine = trimmed, spanStart = 0, spanLen = verb.length.coerceAtLeast(1),
             why = "missing required argument: $clean",
             hint = ex,
             related = if (catalogEntry != null) "man ${catalogEntry.name}" else "commands"
@@ -279,41 +339,49 @@ object ScarletDiagnostics {
 
     /** E302 InvalidArgument */
     fun diagnoseInvalidArg(rawLine: String, badTok: String, why: String, hint: String): Diagnostic {
-        val col = rawLine.indexOf(badTok).coerceAtLeast(0)
+        val trimmed = rawLine.trim()
+        val col = trimmed.indexOf(badTok).coerceAtLeast(0)
         return Diagnostic(
             code = "E302", category = "InvalidArgument",
-            inputLine = rawLine.trim(), spanStart = col, spanLen = badTok.length.coerceAtLeast(1),
+            inputLine = trimmed, spanStart = col, spanLen = badTok.length.coerceAtLeast(1),
             why = why,
             hint = hint
         )
     }
 
     /** E402 PermissionRequired */
-    fun diagnosePermission(rawLine: String, permName: String, setupCmd: String): Diagnostic = Diagnostic(
-        code = "E402", category = "PermissionRequired",
-        inputLine = rawLine.trim(), spanStart = 0, spanLen = rawLine.trim().substringBefore(' ').length.coerceAtLeast(1),
-        why = "$permName permission/access is not enabled.",
-        hint = "run '$setupCmd' to enable it."
-    )
+    fun diagnosePermission(rawLine: String, permName: String, setupCmd: String): Diagnostic {
+        val trimmed = rawLine.trim()
+        return Diagnostic(
+            code = "E402", category = "PermissionRequired",
+            inputLine = trimmed, spanStart = 0, spanLen = trimmed.substringBefore(' ').length.coerceAtLeast(1),
+            why = "$permName permission/access is not enabled.",
+            hint = "run '$setupCmd' to enable it."
+        )
+    }
 
     /** E403 StaleIndex */
     fun diagnoseStaleIndex(rawLine: String, badId: String, refreshCmd: String): Diagnostic {
-        val col = rawLine.indexOf(badId).coerceAtLeast(0)
+        val trimmed = rawLine.trim()
+        val col = trimmed.indexOf(badId).coerceAtLeast(0)
         return Diagnostic(
             code = "E403", category = "StaleIndex",
-            inputLine = rawLine.trim(), spanStart = col, spanLen = badId.length.coerceAtLeast(1),
+            inputLine = trimmed, spanStart = col, spanLen = badId.length.coerceAtLeast(1),
             why = "item #$badId is missing or expired.",
             hint = "refresh list with '$refreshCmd' first."
         )
     }
 
     /** E501 BlockedByGate */
-    fun diagnoseBlockedByGate(rawLine: String, why: String, hint: String = "complete the unlock string or cancel."): Diagnostic = Diagnostic(
-        code = "E501", category = "BlockedByGate",
-        inputLine = rawLine.trim(), spanStart = 0, spanLen = rawLine.trim().length.coerceAtLeast(1),
-        why = why,
-        hint = hint
-    )
+    fun diagnoseBlockedByGate(rawLine: String, why: String, hint: String = "complete the unlock string or cancel."): Diagnostic {
+        val trimmed = rawLine.trim()
+        return Diagnostic(
+            code = "E501", category = "BlockedByGate",
+            inputLine = trimmed, spanStart = 0, spanLen = trimmed.length.coerceAtLeast(1),
+            why = why,
+            hint = hint
+        )
+    }
 
     private fun findUnquotedSemicolon(s: String): Int {
         var inQ = false

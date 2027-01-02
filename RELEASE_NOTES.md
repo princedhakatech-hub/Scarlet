@@ -1,10 +1,7 @@
-# SCARLET v0.0.32 — Universal Diagnostic & Error Engine
+# SCARLET v0.0.33 — 2-Pass Diagnostic Audit Fixes
 
-- **Universal PowerShell/Rust-Style Diagnostics (`ScarletDiagnostics.kt`):**
-  - Compact mobile OLED error cards with semantic color coding, exact column number, and **`~~~~` caret underline** aligned directly under the offending token.
-  - **`E101 CommandNotFound`** — Levenshtein edit-distance + Blood `scarlet_fuzzy_score` `did you mean:` suggestions across built-ins, aliases, macros, and saved recipes.
-  - **`E105 BareUrl`**, **`E106 BareMath`**, **`E107 BarePhone`**, **`E108 LinuxCommand`**, **`E109 SyntaxError`** (`;` vs `&&`, unclosed `"`).
-  - **`E201 UnseededPack`** (`fin`, `nav`, `dev`, `edu`, `work`, `util` → tells you to run `cmd seed <pack>`), **`E202 RecipeNotFound`**, **`E203 InvalidRecipeId`**, **`E204 InvalidRecipeType`**.
-  - **`E301 MissingArgument`**, **`E302 InvalidArgument`**, **`E401 AppNotInstalled`**, **`E402 PermissionRequired`**, **`E403 StaleIndex`**, **`E501 BlockedByGate`**.
-- **Fixed Ugly `cannot launch android` Bug:** `comm.mesh` and other `app` recipes now check `isPackageInstalled(pkg)` first and emit **`E401 AppNotInstalled`** naming the full package (e.g., `offline mesh chat (Briar) (org.briarproject.briar.android)`) with exact `cmd add <id> app <pkg>` rebind tip.
-- Only `comm` auto-seeds on first launch (other packs stay manual as requested). Zero new permissions, zero ABI churn.
+- **Fixed Bare-Domain Bug (`E105` vs `E202`):** `diagnoseMissingRecipe()` now checks `BARE_URL_REGEX` FIRST (incl. `example.com`, `github.com/user/repo`, `youtube.com/shorts`, `localhost:8080`, `.xyz`/`.uk`/`.gg`/`.tv` — safely excluding recipe packs `.go`/`.tg`/`.pay`/`.mesh`/`.sh`/`.docs`/`.incog`).
+- **Fixed `msgs` Silent-No-Echo Bug:** Moved `terminalView.appendCommand(displayCmd)` and `history.add(...)` before the `msgs` early return so `msgs` / `msgs wa|tg|sms|mail` echo and record cleanly in history.
+- **Sliding-Window Caret Alignment (`ScarletDiagnostics.format()`):** Long lines (>36 cols) now slide cleanly with `…` while preserving exact `~~~~` underline alignment and true column numbering.
+- **Added `E102 UnknownSubcommand` (`did you mean:`):** Wired across `cmd` (`cmd lss` → `cmd ls`), `cmd seed`, `kb`, `history`, `clip`, and `files`, plus upgraded `open <missing>`, `locklen`, `= <bad>`, `cmd cat/rm/run/add` to full semantic cards.
+- Only `comm` auto-seeds on first launch; zero new permissions; zero ABI churn.

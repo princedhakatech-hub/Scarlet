@@ -362,7 +362,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.32"
+        }.getOrNull() ?: "0.0.33"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -1078,40 +1078,6 @@ class MainActivity : Activity() {
     private fun executeCommand(raw: String, depth: Int = 0) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return
-        if (trimmed.equals("msgs", ignoreCase = true) || trimmed.equals("msg", ignoreCase = true)) {
-            handleNotifCommand("__msgs__")
-            return
-        }
-        val lowCmd = trimmed.lowercase(Locale.ROOT)
-        if (lowCmd.startsWith("msgs ") || lowCmd.startsWith("msg ")) {
-            val sub = lowCmd.substringAfter(' ').trim()
-            val mappedFilter = when (sub) {
-                "wa", "whatsapp" -> "whatsapp"
-                "tg", "telegram" -> "telegram"
-                "sms", "mms" -> "messaging"
-                "mail", "gmail" -> "gmail"
-                else -> sub
-            }
-            val list = ScarletNotifService.list(
-                context = this,
-                filter = mappedFilter,
-                packagesFilter = if (sub in setOf("wa", "whatsapp", "tg", "telegram", "sms", "mms", "mail", "gmail")) ScarletNotifService.MESSAGING_PKGS else null,
-                prioritizeChat = false
-            )
-            if (list.isEmpty()) {
-                terminalView.appendOutput("no active messages matching `$sub`")
-            } else {
-                val sb = StringBuilder()
-                for (n in list) {
-                    val replyBadge = if (n.hasReply) " [R]" else ""
-                    val snippet = listOf(n.title, n.text).filter { it.isNotEmpty() }.joinToString(": ").take(72)
-                    sb.append("  [${n.id}]$replyBadge ${n.appLabel} — $snippet\n")
-                }
-                sb.append("  tip: reply <id> <text> (RAM-only)")
-                terminalView.appendOutput(sb.toString().trimEnd())
-            }
-            return
-        }
         if (depth >= MAX_CHAIN_DEPTH) {
             terminalView.appendOutput("[err] max chain/alias depth ($MAX_CHAIN_DEPTH) reached")
             return
@@ -1146,6 +1112,41 @@ class MainActivity : Activity() {
                 prefs.saveHistory(history)
             }
             historyCursor = history.size
+        }
+
+        if (trimmed.equals("msgs", ignoreCase = true) || trimmed.equals("msg", ignoreCase = true)) {
+            handleNotifCommand("__msgs__")
+            return
+        }
+        val lowCmd = trimmed.lowercase(Locale.ROOT)
+        if (lowCmd.startsWith("msgs ") || lowCmd.startsWith("msg ")) {
+            val sub = lowCmd.substringAfter(' ').trim()
+            val mappedFilter = when (sub) {
+                "wa", "whatsapp" -> "whatsapp"
+                "tg", "telegram" -> "telegram"
+                "sms", "mms" -> "messaging"
+                "mail", "gmail" -> "gmail"
+                else -> sub
+            }
+            val list = ScarletNotifService.list(
+                context = this,
+                filter = mappedFilter,
+                packagesFilter = if (sub in setOf("wa", "whatsapp", "tg", "telegram", "sms", "mms", "mail", "gmail")) ScarletNotifService.MESSAGING_PKGS else null,
+                prioritizeChat = false
+            )
+            if (list.isEmpty()) {
+                terminalView.appendOutput("no active messages matching `$sub`")
+            } else {
+                val sb = StringBuilder()
+                for (n in list) {
+                    val replyBadge = if (n.hasReply) " [R]" else ""
+                    val snippet = listOf(n.title, n.text).filter { it.isNotEmpty() }.joinToString(": ").take(72)
+                    sb.append("  [${n.id}]$replyBadge ${n.appLabel} — $snippet\n")
+                }
+                sb.append("  tip: reply <id> <text> (RAM-only)")
+                terminalView.appendOutput(sb.toString().trimEnd())
+            }
+            return
         }
 
         // Handle pending [y/N] confirmation (for SOS / voice calls / winget-style update)
@@ -1263,7 +1264,11 @@ class MainActivity : Activity() {
                     when {
                         single != null -> launchAppWithGateCheck(single)
                         multi.isNotEmpty() -> handleOpenResult(OpenResult.Multiple(multi), "open")
-                        else -> terminalView.appendOutput("[err] app not found: ${res.message}")
+                        else -> terminalView.appendDiagnostic(
+                            ScarletDiagnostics.format(
+                                ScarletDiagnostics.diagnoseAppNotInstalled(trimmed, res.message)
+                            )
+                        )
                     }
                 }
             }
@@ -1410,7 +1415,15 @@ class MainActivity : Activity() {
                         prefs.regenerateChallenge()
                         terminalView.appendOutput("[ok] lock challenge length = $n chars")
                     }
-                } else terminalView.appendOutput("[err] usage: locklen <12..64>")
+                } else terminalView.appendDiagnostic(
+                    ScarletDiagnostics.format(
+                        ScarletDiagnostics.diagnoseInvalidArg(
+                            trimmed, res.message,
+                            "lock length must be between 12 and 64 characters.",
+                            "ex: locklen 32"
+                        )
+                    )
+                )
             }
             ScarletNative.ACTION_RELOCK -> {
                 if (res.message == "status") {
@@ -1443,7 +1456,15 @@ class MainActivity : Activity() {
             ScarletNative.ACTION_CALC -> {
                 val value = ScarletCalc.evaluate(res.message)
                 if (value != null) terminalView.appendOutput("= $value")
-                else terminalView.appendOutput("[err] invalid expression: ${res.message}")
+                else terminalView.appendDiagnostic(
+                    ScarletDiagnostics.format(
+                        ScarletDiagnostics.diagnoseInvalidArg(
+                            trimmed, res.message,
+                            "invalid math expression.",
+                            "ex: = 240*1.18  or  = 18% of 4500"
+                        )
+                    )
+                )
             }
             ScarletNative.ACTION_HUD -> {
                 val p = res.message
@@ -2101,7 +2122,13 @@ class MainActivity : Activity() {
                     "kb status: row=${prefs.keyboardMode}  sound=${prefs.kbSound}  popup=${if (prefs.kbPopup) "on" else "off"}"
                 )
             }
-            else -> terminalView.appendOutput("[err] usage: kb shell|code|sound <preset>|popup on|off|status")
+            else -> terminalView.appendDiagnostic(
+                ScarletDiagnostics.format(
+                    ScarletDiagnostics.diagnoseUnknownSubcommand(
+                        "kb $trimmed", "kb", op, listOf("shell", "code", "sound", "popup", "status")
+                    )
+                )
+            )
         }
     }
 
@@ -2178,12 +2205,21 @@ class MainActivity : Activity() {
             "cat", "show" -> {
                 val id = tokens.getOrNull(1).orEmpty()
                 val r = recipes.get(id)
-                if (r == null) terminalView.appendOutput("[err] recipe not found: $id")
+                if (r == null) terminalView.appendDiagnostic(
+                    ScarletDiagnostics.format(ScarletDiagnostics.diagnoseMissingRecipe("cmd $trimmed", id))
+                )
                 else terminalView.appendOutput(recipes.formatRecipeJson(r))
             }
             "add" -> {
                 if (tokens.size < 4) {
-                    terminalView.appendOutput("[err] usage: cmd add <cat.name> <uri|share|shortcut|app|macro|sh> \"<target>\" [--tier=...] [--desc=\"...\"] [--confirm]")
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(
+                            ScarletDiagnostics.diagnoseMissingArg(
+                                "cmd $trimmed",
+                                "cmd add <cat.name> <uri|share|shortcut|app|macro|sh> \"<target>\""
+                            )
+                        )
+                    )
                     return
                 }
                 val id = tokens[1].lowercase(Locale.ROOT)
@@ -2229,20 +2265,26 @@ class MainActivity : Activity() {
             "rm", "del" -> {
                 val id = tokens.getOrNull(1).orEmpty().lowercase(Locale.ROOT)
                 if (id.isEmpty()) {
-                    terminalView.appendOutput("[err] usage: cmd rm <cat.name>")
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(ScarletDiagnostics.diagnoseMissingArg("cmd $trimmed", "cmd rm <cat.name>"))
+                    )
                     return
                 }
                 if (recipes.remove(id)) {
                     terminalView.invalidateCompletionsCache()
                     terminalView.appendOutput("[ok] removed recipe $id")
                 }
-                else terminalView.appendOutput("[err] recipe not found: $id")
+                else terminalView.appendDiagnostic(
+                    ScarletDiagnostics.format(ScarletDiagnostics.diagnoseMissingRecipe("cmd $trimmed", id))
+                )
             }
             "run" -> {
                 val id = tokens.getOrNull(1).orEmpty().lowercase(Locale.ROOT)
                 val r = recipes.get(id)
                 if (r == null) {
-                    terminalView.appendOutput("[err] recipe not found: $id")
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(ScarletDiagnostics.diagnoseMissingRecipe("cmd $trimmed", id))
+                    )
                     return
                 }
                 val argsStr = tokens.drop(2).joinToString(" ")
@@ -2255,10 +2297,23 @@ class MainActivity : Activity() {
                     val countLabel = if (pack == "all") recipes.allIds().size else recipes.list(pack).size
                     terminalView.appendOutput("[ok] seed '$pack' complete ($added added, $countLabel total)")
                 } else {
-                    terminalView.appendOutput("[err] unknown seed pack: $pack (use: ${ScarletRecipes.PACK_NAMES.joinToString("|")}|all)")
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(
+                            ScarletDiagnostics.diagnoseUnknownSubcommand(
+                                "cmd $trimmed", "cmd seed", pack, ScarletRecipes.PACK_NAMES + "all"
+                            )
+                        )
+                    )
                 }
             }
-            else -> terminalView.appendOutput("[err] unknown cmd subcommand '$sub' (try: cmd --help)")
+            else -> terminalView.appendDiagnostic(
+                ScarletDiagnostics.format(
+                    ScarletDiagnostics.diagnoseUnknownSubcommand(
+                        "cmd $trimmed", "cmd", sub,
+                        listOf("ls", "cats", "cat", "add", "rm", "run", "seed")
+                    )
+                )
+            )
         }
     }
 
@@ -2969,7 +3024,13 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            else -> terminalView.appendOutput("[err] usage: clip [list|use <n>|qr <n>|note <n>|clear]")
+            else -> terminalView.appendDiagnostic(
+                ScarletDiagnostics.format(
+                    ScarletDiagnostics.diagnoseUnknownSubcommand(
+                        "clip ${arg.trim()}", "clip", sub, listOf("list", "use", "qr", "note", "clear")
+                    )
+                )
+            )
         }
     }
 
@@ -3039,7 +3100,13 @@ class MainActivity : Activity() {
                 runCatching { startActivityForResult(intent, REQ_PICK_FILE) }
                     .onFailure { terminalView.appendOutput("[err] file picker unavailable") }
             }
-            else -> terminalView.appendOutput("[err] usage: files [ls|open <n>|pick|dl|docs]")
+            else -> terminalView.appendDiagnostic(
+                ScarletDiagnostics.format(
+                    ScarletDiagnostics.diagnoseUnknownSubcommand(
+                        "files ${arg.trim()}", "files", sub, listOf("ls", "open", "pick", "dl", "docs")
+                    )
+                )
+            )
         }
     }
 
@@ -3171,7 +3238,13 @@ class MainActivity : Activity() {
                 historyCursor = 0
                 terminalView.appendOutput("[ok] command history cleared (lock string & other tabs untouched)")
             }
-            else -> terminalView.appendOutput("[err] usage: history [list|rm <n>|clear]")
+            else -> terminalView.appendDiagnostic(
+                ScarletDiagnostics.format(
+                    ScarletDiagnostics.diagnoseUnknownSubcommand(
+                        "history ${arg.trim()}", "history", sub, listOf("list", "rm", "clear")
+                    )
+                )
+            )
         }
     }
 
