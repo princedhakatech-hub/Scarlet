@@ -517,18 +517,18 @@ object ScarletCommandCatalog {
             val count = ENTRIES.count { it.categoryId == cat.id }
             out += rline(
                 seg("  [${cat.id}] ", TerminalView.SpanRole.PICKER, true),
-                seg(cat.title.padEnd(25), TerminalView.SpanRole.CMD, true),
-                seg(" ${cat.shortDesc} ", TerminalView.SpanRole.SUMMARY),
-                seg("($count)", TerminalView.SpanRole.ALIAS)
+                seg(cat.title, TerminalView.SpanRole.CMD, true),
+                seg(" ($count)", TerminalView.SpanRole.ALIAS)
+            )
+            out += rline(
+                seg("      ${cat.shortDesc}", TerminalView.SpanRole.EXAMPLE)
             )
         }
         out += rline(
             seg("  [A] ", TerminalView.SpanRole.PICKER, true),
-            seg("All commands".padEnd(25), TerminalView.SpanRole.CMD, true),
-            seg(" compact full listing", TerminalView.SpanRole.SUMMARY)
-        )
-        out += rline(
-            seg("  [0] ", TerminalView.SpanRole.PICKER, true),
+            seg("All commands", TerminalView.SpanRole.CMD, true),
+            seg("  •  ", TerminalView.SpanRole.ALIAS),
+            seg("[0] ", TerminalView.SpanRole.PICKER, true),
             seg("Close guide", TerminalView.SpanRole.ALIAS)
         )
         if (customRecipeCount > 0) {

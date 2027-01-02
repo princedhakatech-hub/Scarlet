@@ -313,7 +313,7 @@ class TerminalView(
         }
         consoleContainer = LinearLayout(context).apply {
             orientation = VERTICAL
-            setPadding(dp(16f), dp(10f), dp(16f), dp(16f))
+            setPadding(dp(16f), dp(14f), dp(16f), dp(16f))
             setBackgroundColor(ScarletPalette.BLACK)
             setOnClickListener { showKeyboard() }
         }

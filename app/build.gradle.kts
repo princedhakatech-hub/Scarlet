@@ -11,8 +11,8 @@ android {
         applicationId = "dev.scarlet.shell"
         minSdk = 28
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.0.22"
+        versionCode = 23
+        versionName = "0.0.23"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

@@ -294,6 +294,8 @@ class MainActivity : Activity() {
                 }
             },
             onSoundPreview = { soundEngine.playKey(ScarletSoundEngine.KEY_ENTER, forcePreview = true) },
+            onRunCommand = { cmd -> executeCommand(cmd) },
+            recipeCountProvider = { recipes.allIds().size },
             onClose = { closeOverlays() }
         ).apply { visibility = View.GONE }
 
@@ -358,13 +360,9 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.22"
-        val coreInfo = if (ScarletNative.isNativeReady) {
-            "${ScarletNative.coreVersion} (native)"
-        } else {
-            "fallback (${ScarletNative.loadError ?: "unavailable"})"
-        }
-        terminalView.appendOutput("SCARLET v$verName ready  [$coreInfo]")
+        }.getOrNull() ?: "0.0.23"
+        val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
+        terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
             terminalView.appendOutput("[warn] blood core inactive — running safe kotlin fallback")
         }
@@ -1134,6 +1132,7 @@ class MainActivity : Activity() {
         if (pendingCmdGuide && depth == 0) {
             pendingCmdGuide = false
             terminalView.setContextHint(null)
+            terminalView.setContextActions(emptyList())
             val lowerGuide = trimmed.lowercase(Locale.ROOT)
             when {
                 lowerGuide in setOf("0", "q", "cancel", "exit") -> {

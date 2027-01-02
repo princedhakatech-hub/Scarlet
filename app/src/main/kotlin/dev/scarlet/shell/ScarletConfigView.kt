@@ -3,15 +3,19 @@ package dev.scarlet.shell
 import android.content.Context
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * Big UI Upgrade #1: Interactive OLED Scarlet Control Center (`config`).
- * Keeps `settings` strictly for Android System Settings while providing real clickable
- * toggles for every Scarlet setting (theme, locklen, relock, font, kb, preview bar,
- * zen mode, haptics, volume CTRL, export JSON, and system permission links).
+ * Phase 2 Overhaul (v0.0.23): 4-Tab OLED Scarlet Control Center (`config`).
+ * Tabs: [UI] · [LOCK] · [TOOLS] · [SYS] — zero endless scrolling, 2-line rows,
+ * Split-Complementary semantic badge colors, inline prompt preset chips, and
+ * full live backend status wiring for every Scarlet feature.
+ *
+ * Security invariant: EVERY protection-weakening control routes strictly through
+ * `onRequireGate(...)` -> PendingGate -> painful case-sensitive lock string!
  */
 class ScarletConfigView(
     context: Context,
@@ -24,12 +28,21 @@ class ScarletConfigView(
     private val onUpdateAction: () -> Unit = {},
     private val onRequireGate: (String) -> Unit = {},
     private val onSoundPreview: () -> Unit = {},
+    private val onRunCommand: (String) -> Unit = {},
+    private val recipeCountProvider: () -> Int = { 0 },
     private val onClose: () -> Unit
 ) : LinearLayout(context) {
 
-    private val listContainer: LinearLayout
+    private var activeTab = 0 // 0=UI, 1=LOCK, 2=TOOLS, 3=SYS
+    private val tabNames = listOf("UI", "LOCK", "TOOLS", "SYS")
+
     private val titleView: TextView
-    private val topDivider: android.view.View
+    private val closeBtn: TextView
+    private val topDivider: View
+    private val tabBar: LinearLayout
+    private val tabDivider: View
+    private val scrollView: ScrollView
+    private val listContainer: LinearLayout
 
     init {
         orientation = VERTICAL
@@ -41,33 +54,48 @@ class ScarletConfigView(
             setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
         }
         titleView = TextView(context).apply {
-            text = "SCARLET :: CONTROL CENTER"
+            text = "SCARLET :: CONFIG"
             typeface = ScarletPalette.MONO_BOLD
             textSize = 12.5f
             setTextColor(ScarletPalette.SCARLET_BRIGHT)
         }
-        header.addView(titleView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(TextView(context).apply {
+        closeBtn = TextView(context).apply {
             text = "[CLOSE]"
             typeface = ScarletPalette.MONO_BOLD
             textSize = 11.5f
             setTextColor(ScarletPalette.TEXT_MAIN)
-            setPadding(dp(10f), dp(4f), dp(4f), dp(4f))
+            setPadding(dp(10f), dp(4f), dp(2f), dp(4f))
             setOnClickListener { onClose() }
-        })
+        }
+        header.addView(titleView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(closeBtn)
         addView(header)
+
         topDivider = ScarletPalette.dividerLine(context)
         addView(topDivider, LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
 
-        val scroll = ScrollView(context).apply {
+        tabBar = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(ScarletPalette.KEY_BG)
+            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+        }
+        addView(tabBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        tabDivider = ScarletPalette.dividerLine(context)
+        addView(tabDivider, LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
+
+        scrollView = ScrollView(context).apply {
             setBackgroundColor(ScarletPalette.BLACK)
+            isVerticalScrollBarEnabled = false
+            isFillViewport = true
         }
         listContainer = LinearLayout(context).apply {
             orientation = VERTICAL
-            setPadding(dp(16f), dp(10f), dp(16f), dp(24f))
+            setPadding(dp(16f), dp(12f), dp(16f), dp(24f))
         }
-        scroll.addView(listContainer)
-        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        scrollView.addView(listContainer)
+        addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
         rebuild()
     }
@@ -75,11 +103,63 @@ class ScarletConfigView(
     fun rebuild() {
         setBackgroundColor(ScarletPalette.BLACK)
         titleView.setTextColor(ScarletPalette.SCARLET_BRIGHT)
+        closeBtn.setTextColor(ScarletPalette.TEXT_MAIN)
         topDivider.setBackgroundColor(ScarletPalette.BORDER_DIM)
+        tabBar.setBackgroundColor(ScarletPalette.KEY_BG)
+        tabDivider.setBackgroundColor(ScarletPalette.BORDER_DIM)
+        scrollView.setBackgroundColor(ScarletPalette.BLACK)
+
+        rebuildTabs()
         listContainer.removeAllViews()
 
-        addSection("// VISUAL & INPUT")
-        addOptionRow("theme", prefs.themeId.uppercase()) {
+        when (activeTab) {
+            0 -> buildUiTab()
+            1 -> buildLockTab()
+            2 -> buildToolsTab()
+            else -> buildSysTab()
+        }
+    }
+
+    private fun rebuildTabs() {
+        tabBar.removeAllViews()
+        tabNames.forEachIndexed { idx, name ->
+            val selected = (idx == activeTab)
+            val hasUpdateDot = (idx == 3 && availableUpdateProvider() != null)
+            val label = if (hasUpdateDot) "$name *" else name
+            val btn = TextView(context).apply {
+                text = if (selected) "[$label]" else label
+                typeface = ScarletPalette.MONO_BOLD
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTextColor(
+                    when {
+                        hasUpdateDot && !selected -> ScarletPalette.AMBER_WARN
+                        selected -> ScarletPalette.SCARLET_BRIGHT
+                        else -> ScarletPalette.TEXT_MUTED
+                    }
+                )
+                background = if (selected) ScarletPalette.boxDrawable(
+                    fill = ScarletPalette.KEY_PRESSED,
+                    stroke = ScarletPalette.CRIMSON,
+                    strokePx = dpMin1(1f),
+                    radiusPx = ScarletPalette.dpF(context, 3f)
+                ) else null
+                setPadding(dp(6f), dp(7f), dp(6f), dp(7f))
+                setOnClickListener {
+                    if (prefs.hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    activeTab = idx
+                    scrollView.scrollTo(0, 0)
+                    rebuild()
+                }
+            }
+            tabBar.addView(btn, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = if (idx < tabNames.lastIndex) dp(4f) else 0
+            })
+        }
+    }
+
+    private fun buildUiTab() {
+        addOptionRow("theme", "5 OLED presets (blood/crimson/ember/sunlight/hud)", prefs.themeId.uppercase(), ScarletPalette.TEXT_MAIN) {
             val themes = listOf("blood", "crimson", "ember", "sunlight", "hud")
             val next = themes[(themes.indexOf(prefs.themeId) + 1) % themes.size]
             prefs.themeId = next
@@ -87,65 +167,64 @@ class ScarletConfigView(
             onSettingsChanged()
             rebuild()
         }
-        addOptionRow("prompt symbol (cmd: prompt <any>)", prefs.promptSymbol) {
-            val presets = ScarletPrefs.PROMPT_PRESETS
-            val idx = presets.indexOf(prefs.promptSymbol)
-            prefs.promptSymbol = if (idx < 0) presets[0] else presets[(idx + 1) % presets.size]
-            onSettingsChanged()
-            rebuild()
-        }
-        addOptionRow("font scale", prefs.fontScale.uppercase()) {
+        addPromptPresetsRow()
+        addOptionRow("font scale", "pinch terminal canvas or tap here", prefs.fontScale.uppercase(), ScarletPalette.TEXT_MAIN) {
             val scales = listOf("sm", "md", "lg")
             prefs.fontScale = scales[(scales.indexOf(prefs.fontScale) + 1) % scales.size]
             onSettingsChanged()
             rebuild()
         }
-        addOptionRow("keyboard row", prefs.keyboardMode.uppercase()) {
+        addBoolRow("command timestamps", "whisper-dim HH:mm beside typed commands", prefs.cmdTimestamps) {
+            prefs.cmdTimestamps = !prefs.cmdTimestamps
+            onSettingsChanged()
+            rebuild()
+        }
+        addOptionRow("keyboard utility row", "switch between shell & code symbols", prefs.keyboardMode.uppercase(), ScarletPalette.TEXT_MAIN) {
             prefs.keyboardMode = if (prefs.keyboardMode == "shell") "code" else "shell"
             onSettingsChanged()
             rebuild()
         }
-        addOptionRow("kb click sound", prefs.kbSound.uppercase()) {
+        addOptionRow("kb click sound", "Blood 0.0.28 native DSP synthesizer", prefs.kbSound.uppercase(), ScarletPalette.TEXT_MAIN) {
             val presets = ScarletSoundEngine.PRESETS
-            val idx = presets.indexOf(prefs.kbSound)
-            prefs.kbSound = presets[(idx + 1) % presets.size]
+            prefs.kbSound = presets[(presets.indexOf(prefs.kbSound) + 1) % presets.size]
             onSettingsChanged()
             onSoundPreview()
             rebuild()
         }
-        addOptionRow("kb key popup", onOff(prefs.kbPopup)) {
+        addBoolRow("kb key popup", "Apple-style key magnification bubble", prefs.kbPopup) {
             prefs.kbPopup = !prefs.kbPopup
             onSettingsChanged()
             rebuild()
         }
-        addOptionRow("hide system status bar", onOff(prefs.immersiveStatusBar)) {
+        addBoolRow("hide status bar", "immersive OLED bar with cutout padding", prefs.immersiveStatusBar) {
             prefs.immersiveStatusBar = !prefs.immersiveStatusBar
             onSettingsChanged()
             rebuild()
         }
-        addOptionRow("live preview bar", onOff(prefs.previewBarEnabled)) {
+        addBoolRow("live preview bar", "inline calc, alias & fuzzy match strip", prefs.previewBarEnabled) {
             prefs.previewBarEnabled = !prefs.previewBarEnabled
             onSettingsChanged()
             rebuild()
         }
-        addOptionRow("zen mode", onOff(prefs.zenMode)) {
+        addBoolRow("zen mode", "hide scrollback for pure focus", prefs.zenMode) {
             prefs.zenMode = !prefs.zenMode
             onSettingsChanged()
             rebuild()
         }
-        addOptionRow("haptic feedback", onOff(prefs.hapticsEnabled)) {
+        addBoolRow("haptic feedback", "subtle click vibration on keys & rows", prefs.hapticsEnabled) {
             prefs.hapticsEnabled = !prefs.hapticsEnabled
             onSettingsChanged()
             rebuild()
         }
-        addOptionRow("vol-down = CTRL", onOff(prefs.volCtrlEnabled)) {
+        addBoolRow("vol-down = CTRL", "hardware shortcut when not playing media", prefs.volCtrlEnabled) {
             prefs.volCtrlEnabled = !prefs.volCtrlEnabled
             onSettingsChanged()
             rebuild()
         }
+    }
 
-        addSection("// ANTI-DOOMSCROLL LOCK")
-        addOptionRow("lock string len", "${prefs.challengeLength} CHARS") {
+    private fun buildLockTab() {
+        addOptionRow("lock string length", "shrinking requires typing current string", "${prefs.challengeLength} CHARS", ScarletPalette.TEXT_MAIN) {
             val lengths = listOf(16, 24, 32, 48, 64)
             val idx = lengths.indexOfFirst { it >= prefs.challengeLength }
             val next = if (idx < 0 || lengths[idx] == prefs.challengeLength) {
@@ -163,10 +242,9 @@ class ScarletConfigView(
                 rebuild()
             }
         }
-        addOptionRow("auto-relock", prefs.relockPolicy.uppercase()) {
+        addOptionRow("auto-relock policy", "disabling ('off') requires unlock string", prefs.relockPolicy.uppercase(), if (prefs.relockPolicy == "off") ScarletPalette.AMBER_WARN else ScarletPalette.TEXT_MAIN) {
             val policies = listOf("gate", "screen-strict", "screen", "5m", "15m", "30m", "off")
-            val idx = policies.indexOf(prefs.relockPolicy)
-            val next = policies[(idx + 1) % policies.size]
+            val next = policies[(policies.indexOf(prefs.relockPolicy) + 1) % policies.size]
             if (next == "off" && prefs.relockPolicy != "off") {
                 onClose()
                 onRequireGate("relock_off")
@@ -176,7 +254,7 @@ class ScarletConfigView(
                 rebuild()
             }
         }
-        addOptionRow("auto-gate games", onOff(prefs.autoGateGames)) {
+        addBoolRow("auto-gate games", "detect & hide Android games automatically", prefs.autoGateGames) {
             if (prefs.autoGateGames) {
                 onClose()
                 onRequireGate("disable_auto_gate_games")
@@ -186,89 +264,293 @@ class ScarletConfigView(
                 rebuild()
             }
         }
-        addActionRow("gated apps (edit: gate/allow)", "[${actions.countGatedInstalled(prefs.getGatedPackages(), prefs.autoGateGames)} HIDDEN]") {
+
+        val hiddenCount = actions.countGatedInstalled(prefs.getGatedPackages(), prefs.autoGateGames)
+        addOptionRow("gated apps list", "reveal hidden blocklist (cmd: gate/allow)", "$hiddenCount HIDDEN", ScarletPalette.TEXT_ERR) {
             onClose()
             onRequireGate("show_gates")
         }
 
-        addSection("// SYSTEM & SETUP")
+        val now = System.currentTimeMillis()
+        val tmpCount = prefs.getTempUnlocks().count { it.value > now }
+        addOptionRow(
+            "temp unlocks",
+            "active timed app windows (allow-temp)",
+            if (tmpCount > 0) "$tmpCount ACTIVE" else "NONE",
+            if (tmpCount > 0) ScarletPalette.AMBER_WARN else ScarletPalette.BADGE_OFF
+        ) {
+            onClose()
+            onRunCommand("allow-temp list")
+        }
+
+        addSection("// CATEGORY QUICK-GATE (ON = INSTANT)")
+        addOptionRow("social apps", "gate Instagram, X, Reddit, Snapchat, etc.", "GATE ON", ScarletPalette.EMERALD_OK) {
+            onClose()
+            onRunCommand("gate cat social on")
+        }
+        addOptionRow("entertainment / OTT", "gate YouTube, Netflix, Prime, Hotstar, etc.", "GATE ON", ScarletPalette.EMERALD_OK) {
+            onClose()
+            onRunCommand("gate cat entertainment on")
+        }
+        addOptionRow("default home launcher", "switch back to normal Android home", "GATED", ScarletPalette.TEXT_ERR) {
+            onClose()
+            onRequireGate("normal_home")
+        }
+    }
+
+    private fun buildToolsTab() {
+        val aliasCount = prefs.getContactAliases().size
+        addOptionRow(
+            "contact aliases",
+            "saved nicknames like mom/dad (contact set)",
+            if (aliasCount > 0) "$aliasCount SAVED" else "NONE",
+            if (aliasCount > 0) ScarletPalette.EMERALD_OK else ScarletPalette.BADGE_OFF
+        ) {
+            onClose()
+            onRunCommand("contact list")
+        }
+
+        val recCount = recipeCountProvider()
+        addOptionRow(
+            "dynamic recipes",
+            "cmd packs: comm, fin, nav, dev, edu, work, util",
+            "$recCount LOADED",
+            ScarletPalette.TEXT_MAIN
+        ) {
+            onClose()
+            onRunCommand("cmd ls")
+        }
+
+        val txOk = actions.isTermuxInstalled()
+        addOptionRow(
+            "termux bridge (tx)",
+            if (txOk) "installed — tap to check status" else "not installed — tap for setup guide",
+            if (txOk) "OK" else "SETUP",
+            if (txOk) ScarletPalette.EMERALD_OK else ScarletPalette.AMBER_WARN
+        ) {
+            onClose()
+            onRunCommand(if (txOk) "tx status" else "tx setup")
+        }
+
+        val notifOk = ScarletNotifService.isEnabled(context)
+        addOptionRow(
+            "notification access",
+            if (notifOk) "live msgs & RemoteInput reply active" else "required for `msgs` & `reply`",
+            if (notifOk) "ON" else "SETUP",
+            if (notifOk) ScarletPalette.EMERALD_OK else ScarletPalette.AMBER_WARN
+        ) {
+            onClose()
+            onRunCommand(if (notifOk) "msgs" else "notif setup")
+        }
+
+        val usageOk = actions.hasUsageAccess()
+        addOptionRow(
+            "usage access",
+            if (usageOk) "powers `usage` & device storage stats" else "opt-in for screen-time & df breakdown",
+            if (usageOk) "ON" else "SETUP",
+            if (usageOk) ScarletPalette.EMERALD_OK else ScarletPalette.AMBER_WARN
+        ) {
+            onClose()
+            onRunCommand(if (usageOk) "usage" else "usage setup")
+        }
+
+        val payLabel = prefs.defaultPayPkg.takeIf { it.isNotBlank() }?.let {
+            SystemActions.UPI_APPS.firstOrNull { p -> p.second == it }?.first?.uppercase() ?: "SET"
+        } ?: "AUTO"
+        addOptionRow("default UPI app", "used by `pay` and `scan` shortcuts", payLabel, ScarletPalette.TEXT_MAIN) {
+            onClose()
+            onRunCommand("pay list")
+        }
+
+        addOptionRow("storage & RAM (df)", "view internal, RAM & Scarlet footprint", "OPEN", ScarletPalette.TEXT_MAIN) {
+            onClose()
+            onRunCommand("df")
+        }
+    }
+
+    private fun buildSysTab() {
         val availVer = availableUpdateProvider()
         if (availVer != null) {
-            addActionRow("update available", "[UPDATE -> $availVer]") {
+            addHighlightRow("update available", "tap to download & verify SHA-256 + cert", "GET $availVer", ScarletPalette.AMBER_WARN) {
                 onClose()
                 onUpdateAction()
             }
         } else {
-            addActionRow("check update", "[CHECK]") {
+            addOptionRow("software update", "GitHub Releases auto-signed ARM64 APK", "CHECK", ScarletPalette.TEXT_MAIN) {
                 onClose()
                 onUpdateAction()
             }
         }
-        addActionRow("run onboarding wizard", "[SETUP]") { onOpenSetup() }
-        addActionRow("default home launcher", "[GATED]") {
-            onClose()
-            onRequireGate("normal_home")
-        }
-        addActionRow("scarlet hacker keyboard", "[ENABLE]") { actions.openImeSettings() }
-        addActionRow("battery optimization", "[CHECK]") { actions.openBatterySettings() }
-        addActionRow("export backup (SAF)", "[SAVE]") {
+
+        addOptionRow("onboarding wizard", "review permissions & setup checklist", "SETUP", ScarletPalette.TEXT_MAIN) { onOpenSetup() }
+        addOptionRow("scarlet hacker keyboard", "enable system-wide IME in Android settings", "ENABLE", ScarletPalette.TEXT_MAIN) { actions.openImeSettings() }
+        addOptionRow("battery optimization", "prevent OEM killing temp-unlock timers", "CHECK", ScarletPalette.TEXT_MAIN) { actions.openBatterySettings() }
+        addOptionRow("export backup (SAF)", "save settings, notes, scripts & aliases", "SAVE", ScarletPalette.EMERALD_OK) {
             onClose()
             onExportJson("SAF_EXPORT")
         }
-        addActionRow("import backup (SAF)", "[GATED]") {
+        addOptionRow("import backup (SAF)", "protected behind unlock string (max 2 MB)", "GATED", ScarletPalette.TEXT_ERR) {
             onClose()
             onRequireGate("import_backup")
         }
+
+        val verName = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull() ?: "?"
+        listContainer.addView(TextView(context).apply {
+            text = "SCARLET v$verName  ·  ${ScarletNative.coreVersion}\nzero third-party runtime deps · signed ARM64"
+            typeface = ScarletPalette.MONO
+            textSize = 10.5f
+            gravity = Gravity.CENTER
+            setTextColor(ScarletPalette.TEXT_DIM)
+            setPadding(0, dp(18f), 0, dp(6f))
+        })
     }
 
-    private fun onOff(v: Boolean): String = if (v) "ON" else "OFF"
+    private fun addPromptPresetsRow() {
+        val card = LinearLayout(context).apply {
+            orientation = VERTICAL
+            background = ScarletPalette.boxDrawable(
+                fill = ScarletPalette.KEY_BG,
+                stroke = ScarletPalette.BORDER_DIM,
+                strokePx = dpMin1(1f),
+                radiusPx = ScarletPalette.dpF(context, 3f)
+            )
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+        }
+        val top = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        top.addView(TextView(context).apply {
+            text = "prompt symbol"
+            typeface = ScarletPalette.MONO
+            textSize = 13f
+            setTextColor(ScarletPalette.TEXT_MAIN)
+        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(TextView(context).apply {
+            text = "[${prefs.promptSymbol}]"
+            typeface = ScarletPalette.MONO_BOLD
+            textSize = 12f
+            setTextColor(ScarletPalette.SCARLET_BRIGHT)
+        })
+        card.addView(top)
+
+        val chipRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            setPadding(0, dp(8f), 0, 0)
+        }
+        val quick = listOf(">", "$", "₹", "λ", "&", "#")
+        for ((i, sym) in quick.withIndex()) {
+            val active = (prefs.promptSymbol == sym)
+            chipRow.addView(TextView(context).apply {
+                text = sym
+                typeface = ScarletPalette.MONO_BOLD
+                textSize = 12.5f
+                gravity = Gravity.CENTER
+                setTextColor(if (active) ScarletPalette.TEXT_MAIN else ScarletPalette.TEXT_MUTED)
+                background = ScarletPalette.boxDrawable(
+                    fill = if (active) ScarletPalette.KEY_PRESSED else ScarletPalette.BLACK,
+                    stroke = if (active) ScarletPalette.CRIMSON else ScarletPalette.BORDER_DIM,
+                    strokePx = dpMin1(1f),
+                    radiusPx = ScarletPalette.dpF(context, 3f)
+                )
+                setPadding(dp(4f), dp(5f), dp(4f), dp(5f))
+                setOnClickListener {
+                    if (prefs.hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    prefs.promptSymbol = sym
+                    onSettingsChanged()
+                    rebuild()
+                }
+            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = if (i < quick.lastIndex) dp(5f) else 0
+            })
+        }
+        card.addView(chipRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        listContainer.addView(card, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(6f)
+        })
+    }
 
     private fun addSection(title: String) {
         listContainer.addView(TextView(context).apply {
             text = title
             typeface = ScarletPalette.MONO_BOLD
-            textSize = 11f
+            textSize = 10.5f
             setTextColor(ScarletPalette.TEXT_DIM)
-            setPadding(0, dp(16f), 0, dp(6f))
+            setPadding(0, dp(12f), 0, dp(6f))
         })
     }
 
-    private fun addOptionRow(label: String, value: String, onTap: () -> Unit) {
-        val row = LinearLayout(context).apply {
+    private fun addBoolRow(title: String, subtitle: String, value: Boolean, onTap: () -> Unit) {
+        addOptionRow(
+            title = title,
+            subtitle = subtitle,
+            value = if (value) "ON" else "OFF",
+            badgeColor = if (value) ScarletPalette.EMERALD_OK else ScarletPalette.BADGE_OFF,
+            onTap = onTap
+        )
+    }
+
+    private fun addHighlightRow(title: String, subtitle: String, value: String, accentColor: Int, onTap: () -> Unit) {
+        val row = buildRowContainer(strokeColor = accentColor, fillColor = ScarletPalette.KEY_PRESSED, onTap = onTap)
+        populateRowText(row, title, subtitle, value, accentColor)
+        listContainer.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8f)
+        })
+    }
+
+    private fun addOptionRow(title: String, subtitle: String, value: String, badgeColor: Int, onTap: () -> Unit) {
+        val row = buildRowContainer(strokeColor = ScarletPalette.BORDER_DIM, fillColor = ScarletPalette.KEY_BG, onTap = onTap)
+        populateRowText(row, title, subtitle, value, badgeColor)
+        listContainer.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(6f)
+        })
+    }
+
+    private fun buildRowContainer(strokeColor: Int, fillColor: Int, onTap: () -> Unit): LinearLayout =
+        LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = ScarletPalette.boxDrawable(
-                fill = ScarletPalette.KEY_BG,
-                stroke = ScarletPalette.BORDER_DIM,
+                fill = fillColor,
+                stroke = strokeColor,
                 strokePx = dpMin1(1f),
-                radiusPx = ScarletPalette.dpF(context, 2f)
+                radiusPx = ScarletPalette.dpF(context, 3f)
             )
-            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             setOnClickListener {
                 if (prefs.hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 onTap()
             }
         }
-        row.addView(TextView(context).apply {
-            text = label
+
+    private fun populateRowText(row: LinearLayout, title: String, subtitle: String, value: String, badgeColor: Int) {
+        val left = LinearLayout(context).apply {
+            orientation = VERTICAL
+        }
+        left.addView(TextView(context).apply {
+            text = title
             typeface = ScarletPalette.MONO
             textSize = 13f
             setTextColor(ScarletPalette.TEXT_MAIN)
-        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        })
+        if (subtitle.isNotEmpty()) {
+            left.addView(TextView(context).apply {
+                text = subtitle
+                typeface = ScarletPalette.MONO
+                textSize = 10f
+                setTextColor(ScarletPalette.TEXT_MUTED)
+                setPadding(0, dp(2f), dp(8f), 0)
+            })
+        }
+        row.addView(left, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         row.addView(TextView(context).apply {
             text = "[$value]"
             typeface = ScarletPalette.MONO_BOLD
-            textSize = 12f
-            setTextColor(ScarletPalette.SCARLET_BRIGHT)
+            textSize = 11f
+            setTextColor(badgeColor)
         })
-        val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(6f)
-        }
-        listContainer.addView(row, lp)
-    }
-
-    private fun addActionRow(label: String, badge: String, onTap: () -> Unit) {
-        addOptionRow(label, badge.trim('[', ']'), onTap)
     }
 
     private fun dp(v: Float): Int = ScarletPalette.dp(context, v)
