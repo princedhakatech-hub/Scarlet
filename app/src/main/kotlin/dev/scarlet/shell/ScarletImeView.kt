@@ -433,8 +433,8 @@ class ScarletImeView(
 
     private fun letterSpec(ch: Char): KeySpec {
         val out = if (isUpper()) ch.uppercaseChar().toString() else ch.toString()
-        // In LOCK mode show true case on keycaps to eliminate shift mistakes!
-        val lbl = if (mode == Mode.LOCK) out else ch.uppercaseChar().toString()
+        // True-case keycaps across ALL modes (LOCK, SHELL, CODE) — popup automatically mirrors k.label!
+        val lbl = out
         return KeySpec(lbl, out, 1f)
     }
 
