@@ -908,7 +908,9 @@ class TerminalView(
         net: String,
         speed: String,
         audioBadge: String,
-        ringerBadge: String
+        ringerBadge: String,
+        hotspotOn: Boolean = false,
+        wiredOn: Boolean = false
     ) {
         currentTime = timeText
         val sb = SpannableStringBuilder()
@@ -931,7 +933,13 @@ class TerminalView(
         addSeg(if (charging) "⚡$batteryPct%" else "$batteryPct%", batColor, bold = charging || batteryPct in 1..15)
         val netColor = if (net == "OFF") ScarletPalette.TEXT_ERR else ScarletPalette.EMERALD_OK
         addSeg(if (speed.isNotEmpty()) "$net $speed" else net, netColor, bold = (net == "OFF"))
-        if (audioBadge.isNotEmpty()) addSeg(audioBadge, ScarletPalette.AMBER_WARN)
+        if (hotspotOn) addSeg("AP", ScarletPalette.AMBER_WARN, bold = true)
+        when (audioBadge) {
+            "BT+" -> addSeg("BT+", ScarletPalette.AMBER_WARN, bold = true)
+            "BT" -> addSeg("BT", ScarletPalette.TEXT_MUTED)
+            "HP" -> addSeg("HP", ScarletPalette.AMBER_WARN)
+        }
+        if (wiredOn && audioBadge != "HP") addSeg("HP", ScarletPalette.AMBER_WARN)
         if (ringerBadge.isNotEmpty()) addSeg(ringerBadge, ScarletPalette.AMBER_WARN)
         addSeg(timeText, ScarletPalette.TEXT_MUTED)
         telemetryRight.text = sb

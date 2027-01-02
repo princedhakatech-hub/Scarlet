@@ -1,6 +1,11 @@
-# SCARLET v0.0.25 — Option C Path Header, Steady Net Speed & QA Fixes
+# SCARLET v0.0.26 — Zero-IPC Key Popup, Radio Telemetry & Emoji Page
 
-- **Option C Linux/Termux Path Header (`TerminalView`):** Replaced static `SCARLET / shell` with two-tone **`scarlet:~`** (crimson brand + dim `:` + emerald path). Dynamically shifts to **`scarlet:~/s2`**..**`~/s5`** across sessions, **`scarlet:~/code`** in CODE mode, **`PS scarlet:~`** in `hud` theme, and amber **`[FB]`** on fallback. Tapping the left header safely opens the **Drawer** (zero Home Settings bypass).
-- **Always-Visible Steady Network Traffic (`SystemActions` + `MainActivity`):** Removed the `peak < 512L` cutoff that caused `↓7K/s` to flicker and disappear when idle. When online, the top bar now shows a steady readout (`↓0B/s`, `↓420B/s`, `↓7K/s`, `↓1.2M/s`, or `↑...`) right next to `WIFI` / `CELL`.
-- **Dashboard Bug Fix (`ScarletDashboardView`):** Fixed the `ram used` row (which previously showed available RAM instead of used RAM and wrapped `free` onto a second line) to show accurate **`used/totalG`** on one clean line, and trimmed the duplicate parenthetical version echo on `selftest` so it stays on one line too.
-- **Full QA Audit Verified:** `blood check` clean, `64/64` Blood actions, `7/7` `@export`, `9/9` JNI `external fun`, `0` forbidden permissions, `0` unguarded Home Settings exits, `0` crashes/ANRs on vivo V2240.
+- **Silky 120 FPS Key Popup (`ScarletImeView`):** Replaced per-keypress `GradientDrawable` allocation, `PopupWindow.update()` Binder IPC, and `ViewPropertyAnimator` churn with a single static full-width transparent `Canvas` overlay (`PopupBubbleView`) that draws cached-paint bubbles with `invalidate()` only — zero Binder IPC, zero allocations, zero stutter on FuntouchOS 15.
+- **Upgraded Top Header Telemetry (`SystemActions` + `TerminalView` + `MainActivity`):**
+  - Replaced confusing `CELL` fallback label with **`DATA`** (keeping `WIFI`, `5G`, `4G`, `3G`, `2G`, `ETH`, `NET`, `OFF`).
+  - Added zero-permission **`BT`** (muted when Bluetooth radio ON-idle) and **`BT+`** (amber bold when BT audio device connected), plus **`HP`** for wired/USB headsets.
+  - Added safe best-effort **`AP`** badge (amber bold) when hotspot/SoftAP is active.
+- **Keyboard Polish & Emoji Page (`ScarletImeView`):**
+  - Added **`EMO`** (`symPage = 3`) in `SHELL`/`CODE` modes with 20 zero-duplicate everyday emojis (`👍 ❤️ 😂 🔥 🙏 👌 ✅ ⚡ 🩸 🎯 📌 🚀 📞 📍 ₹ ⏰ 🔒 📁 💬 ✨`).
+  - Brightened and enlarged utility arrows (`← → ↑ ↓`) and hide (`⌄`) glyph (`13.5dp`, `TEXT_MAIN`).
+- Pure `#000000` OLED black stays default.

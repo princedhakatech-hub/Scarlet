@@ -1,6 +1,7 @@
 package dev.scarlet.shell
 
 import android.app.ActivityManager
+import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -15,6 +16,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -24,6 +26,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import android.telephony.TelephonyManager
+import java.net.NetworkInterface
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -1095,33 +1098,80 @@ class SystemActions(private val context: Context) {
         false
     }
 
-    /** Zero-permission check for wired/USB headset (`HP`) or Bluetooth audio (`BT`). */
+    /** Zero-permission check for Bluetooth audio (`BT+`), Bluetooth radio ON (`BT`), or wired headset (`HP`). */
     fun audioOutputBadge(): String = try {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return ""
-        val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        var hasBt = false
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        var hasBtAudio = false
         var hasWired = false
-        for (d in outputs) {
-            when (d.type) {
-                AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                AudioDeviceInfo.TYPE_USB_HEADSET -> hasWired = true
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-                AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> hasBt = true
-                else -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                        (d.type == AudioDeviceInfo.TYPE_BLE_HEADSET || d.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
-                    ) hasBt = true
+        if (am != null) {
+            val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            for (d in outputs) {
+                when (d.type) {
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_USB_HEADSET -> hasWired = true
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> hasBtAudio = true
+                    else -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            (d.type == AudioDeviceInfo.TYPE_BLE_HEADSET || d.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+                        ) hasBtAudio = true
+                    }
                 }
             }
         }
         when {
-            hasBt -> "BT"
+            hasBtAudio -> "BT+"
+            isBluetoothRadioOn() -> "BT"
             hasWired -> "HP"
             else -> ""
         }
     } catch (_: Throwable) {
         ""
+    }
+
+    /** Zero-permission Bluetooth radio state check via Settings.Global with safe adapter fallback. */
+    @Suppress("DEPRECATION", "MissingPermission")
+    fun isBluetoothRadioOn(): Boolean {
+        val bySettings = runCatching {
+            Settings.Global.getInt(context.contentResolver, "bluetooth_on", 0) == 1
+        }.getOrDefault(false)
+        if (bySettings) return true
+        return runCatching {
+            BluetoothAdapter.getDefaultAdapter()?.isEnabled == true
+        }.getOrDefault(false)
+    }
+
+    /** Best-effort zero-permission Hotspot / SoftAP check (never crashes on Android 15 restrictions). */
+    fun isHotspotOn(): Boolean {
+        val byReflection = runCatching {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val m = wm?.javaClass?.getMethod("isWifiApEnabled")
+            (m?.invoke(wm) as? Boolean) == true
+        }.getOrDefault(false)
+        if (byReflection) return true
+        return runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return false
+            while (ifaces.hasMoreElements()) {
+                val nif = ifaces.nextElement()
+                val n = nif.name.lowercase(Locale.ROOT)
+                if (nif.isUp && (n.startsWith("ap") || n.startsWith("swlan") || n.startsWith("softap") || n == "wlan2")) {
+                    return true
+                }
+            }
+            false
+        }.getOrDefault(false)
+    }
+
+    fun wiredHeadsetConnected(): Boolean = try {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+    } catch (_: Throwable) {
+        false
     }
 
     fun ringerBadge(): String = try {
@@ -1157,7 +1207,7 @@ class SystemActions(private val context: Context) {
     }
 
     private fun cellularGenerationLabel(): String = try {
-        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return "CELL"
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return "DATA"
         @Suppress("DEPRECATION", "MissingPermission")
         when (tm.dataNetworkType) {
             TelephonyManager.NETWORK_TYPE_NR -> "5G"
@@ -1172,10 +1222,10 @@ class SystemActions(private val context: Context) {
             TelephonyManager.NETWORK_TYPE_EVDO_B -> "3G"
             TelephonyManager.NETWORK_TYPE_EDGE,
             TelephonyManager.NETWORK_TYPE_GPRS -> "2G"
-            else -> "CELL"
+            else -> "DATA"
         }
     } catch (_: Throwable) {
-        "CELL"
+        "DATA"
     }
 
     fun freeRamGb(): String = try {

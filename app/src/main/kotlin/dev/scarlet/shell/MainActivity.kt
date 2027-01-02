@@ -362,7 +362,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.25"
+        }.getOrNull() ?: "0.0.26"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -783,8 +783,10 @@ class MainActivity : Activity() {
         val speed = actions.formatCompactSpeed(rxBps, txBps, online = (net != "OFF"))
         val audio = actions.audioOutputBadge()
         val ringer = actions.ringerBadge()
+        val hotspotOn = actions.isHotspotOn()
+        val wiredOn = actions.wiredHeadsetConnected()
         lockView.updateStatus(t, bat, charging, net, audio)
-        terminalView.updateTelemetry(t, bat, charging, net, speed, audio, ringer)
+        terminalView.updateTelemetry(t, bat, charging, net, speed, audio, ringer, hotspotOn, wiredOn)
     }
 
     private fun refreshHudBanner() {

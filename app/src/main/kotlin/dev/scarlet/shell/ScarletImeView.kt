@@ -8,14 +8,13 @@ import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.SparseIntArray
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import android.view.animation.OvershootInterpolator
 import android.widget.PopupWindow
-import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -126,25 +125,118 @@ class ScarletImeView(
     var popupEnabled: Boolean = true
     var soundEngine: ScarletSoundEngine? = null
 
-    // Apple-style non-touchable floating key magnification PopupWindow (zero layout resize!)
+    // Zero-IPC, zero-allocation Canvas key magnification overlay (120 FPS silky!)
     private var keyPopup: PopupWindow? = null
-    private var keyPopupText: TextView? = null
+    private var bubbleView: PopupBubbleView? = null
     private val popupW = ScarletPalette.dp(context, 48f)
     private val popupH = ScarletPalette.dp(context, 56f)
     private val popupGap = ScarletPalette.dp(context, 6f)
     private val popupEdgePad = ScarletPalette.dp(context, 4f)
-    private val popupOvershoot = OvershootInterpolator(2.2f)
+    private val popupTopExtra = popupH + popupGap + ScarletPalette.dp(context, 6f)
+    private val popupRadius = ScarletPalette.dpF(context, 6f)
+    private val popupStrokePx = ScarletPalette.dpMin1(context, 1.5f).toFloat()
+    private val popupTextSizePx = ScarletPalette.dpF(context, 26f)
     private val popupLoc = IntArray(2)
+    private var popupAnchorW = 0
+    private var popupAnchorH = 0
+    private var popupAnchorX = -1
+    private var popupAnchorY = -1
     private val popupHideRunnable = Runnable {
-        val tv = keyPopupText ?: run { dismissPopupImmediate(); return@Runnable }
-        tv.animate().cancel()
-        tv.animate()
-            .scaleX(0.88f)
-            .scaleY(0.88f)
-            .alpha(0f)
-            .setDuration(65L)
-            .withEndAction { dismissPopupImmediate() }
-            .start()
+        bubbleView?.beginFadeOut()
+    }
+
+    private inner class PopupBubbleView(ctx: Context) : View(ctx) {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = popupStrokePx
+        }
+        private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = ScarletPalette.MONO_BOLD
+            textAlign = Paint.Align.CENTER
+            textSize = popupTextSizePx
+        }
+        private val rect = RectF()
+        private var label = ""
+        private var cx = 0f
+        private var bottomY = 0f
+        private var visible = false
+        private var fading = false
+        private var popStartMs = 0L
+        private var fadeStartMs = 0L
+
+        fun applyThemeColors() {
+            fillPaint.color = ScarletPalette.KEY_ACCENT_BG
+            borderPaint.color = ScarletPalette.SCARLET_BRIGHT
+            labelPaint.color = ScarletPalette.TEXT_MAIN
+            invalidate()
+        }
+
+        fun showBubble(centerX: Float, bubbleBottomY: Float, text: String) {
+            label = text
+            cx = centerX
+            bottomY = bubbleBottomY
+            visible = true
+            fading = false
+            popStartMs = SystemClock.uptimeMillis()
+            invalidate()
+        }
+
+        fun beginFadeOut() {
+            if (!visible || fading) return
+            fading = true
+            fadeStartMs = SystemClock.uptimeMillis()
+            invalidate()
+        }
+
+        fun hideImmediate() {
+            visible = false
+            fading = false
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (!visible) return
+            val now = SystemClock.uptimeMillis()
+            val popT = ((now - popStartMs) / 48f).coerceIn(0f, 1f)
+            // Subtle crisp ease-out overshoot (zero animator allocation!)
+            val scale = 0.86f + 0.14f * (1f - (1f - popT) * (1f - popT)) +
+                if (popT < 1f) 0.04f * kotlin.math.sin(popT * Math.PI).toFloat() else 0f
+
+            var alpha = 1f
+            if (fading) {
+                val fadeT = ((now - fadeStartMs) / 58f).coerceIn(0f, 1f)
+                alpha = 1f - fadeT
+                if (fadeT >= 1f) {
+                    visible = false
+                    fading = false
+                    return
+                }
+            }
+            val aInt = (alpha * 255f).roundToInt().coerceIn(0, 255)
+            val baseFill = ScarletPalette.KEY_ACCENT_BG
+            val baseBorder = ScarletPalette.SCARLET_BRIGHT
+            val baseText = ScarletPalette.TEXT_MAIN
+            fillPaint.color = (aInt shl 24) or (baseFill and 0x00FFFFFF)
+            borderPaint.color = (aInt shl 24) or (baseBorder and 0x00FFFFFF)
+            labelPaint.color = (aInt shl 24) or (baseText and 0x00FFFFFF)
+
+            val hw = (popupW * scale) / 2f
+            val hh = (popupH * scale)
+            val clampedCx = cx.coerceIn(popupEdgePad + hw, (width - popupEdgePad - hw).coerceAtLeast(popupEdgePad + hw))
+            val top = (bottomY - hh).coerceAtLeast(2f)
+            rect.set(clampedCx - hw, top, clampedCx + hw, top + hh)
+
+            canvas.drawRoundRect(rect, popupRadius, popupRadius, fillPaint)
+            canvas.drawRoundRect(rect, popupRadius, popupRadius, borderPaint)
+            labelPaint.textSize = popupTextSizePx * scale
+            val baseline = rect.centerY() - (labelPaint.descent() + labelPaint.ascent()) / 2f
+            canvas.drawText(label, rect.centerX(), baseline, labelPaint)
+
+            if (popT < 1f || fading) {
+                postInvalidateOnAnimation()
+            }
+        }
     }
 
     /** Allows hardware Volume-Down key to arm CTRL modifier Termux-style. */
@@ -157,6 +249,7 @@ class ScarletImeView(
     fun refreshTheme() {
         bgPaint.color = ScarletPalette.BLACK
         topRulePaint.color = ScarletPalette.BORDER_DIM
+        bubbleView?.applyThemeColors()
         rebuildKeys()
         invalidate()
     }
@@ -164,7 +257,7 @@ class ScarletImeView(
     private var shifted = false
     private var capsLock = false
     private var ctrlArmed = false
-    private var symPage = 0 // 0 = ABC, 1 = SYM1, 2 = SYM2
+    private var symPage = 0 // 0 = ABC, 1 = SYM1, 2 = SYM2, 3 = EMO (SHELL/CODE)
     private var lastShiftTapMs = 0L
 
     private val keys = mutableListOf<KeyCap>()
@@ -199,7 +292,9 @@ class ScarletImeView(
     private val cornerPx = ScarletPalette.dpF(context, 3.5f)
     private val baseTextSizePx = ScarletPalette.dpF(context, 14f)
     private val punctTextSizePx = ScarletPalette.dpF(context, 16f)
-    private val utilSymTextSizePx = ScarletPalette.dpF(context, 12.5f)
+    private val utilSymTextSizePx = ScarletPalette.dpF(context, 13.5f)
+    private val arrowTextSizePx = ScarletPalette.dpF(context, 13.5f)
+    private val emojiTextSizePx = ScarletPalette.dpF(context, 18f)
     private val smallTextSizePx = ScarletPalette.dpF(context, 10.2f)
     private val tinyTextSizePx = ScarletPalette.dpF(context, 9.2f)
 
@@ -237,10 +332,12 @@ class ScarletImeView(
 
     fun dismissPopupImmediate() {
         handler.removeCallbacks(popupHideRunnable)
-        keyPopupText?.animate()?.cancel()
+        bubbleView?.hideImmediate()
         runCatching {
             if (keyPopup?.isShowing == true) keyPopup?.dismiss()
         }
+        popupAnchorX = -1
+        popupAnchorY = -1
     }
 
     private fun shouldShowPopup(k: KeyCap): Boolean {
@@ -252,76 +349,62 @@ class ScarletImeView(
         return k.label.length <= 2
     }
 
-    private fun ensurePopupCreated(): Pair<PopupWindow, TextView> {
-        val existingPw = keyPopup
-        val existingTv = keyPopupText
-        if (existingPw != null && existingTv != null) return existingPw to existingTv
-        val tv = TextView(context).apply {
-            typeface = ScarletPalette.MONO_BOLD
-            textSize = 26f
-            gravity = Gravity.CENTER
-            setTextColor(ScarletPalette.TEXT_MAIN)
-            background = ScarletPalette.boxDrawable(
-                fill = ScarletPalette.KEY_ACCENT_BG,
-                stroke = ScarletPalette.SCARLET_BRIGHT,
-                strokePx = ScarletPalette.dpMin1(context, 1.5f),
-                radiusPx = ScarletPalette.dpF(context, 6f)
-            )
+    private fun ensurePopupMounted(): PopupBubbleView? {
+        if (width <= 0 || height <= 0 || !isAttachedToWindow || windowToken == null) return null
+        val totalH = height + popupTopExtra
+        var bv = bubbleView
+        var pw = keyPopup
+        if (bv == null || pw == null) {
+            bv = PopupBubbleView(context).apply { applyThemeColors() }
+            pw = PopupWindow(bv, width, totalH, false).apply {
+                isClippingEnabled = false
+                isTouchable = false
+                isFocusable = false
+                inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            }
+            bubbleView = bv
+            keyPopup = pw
+            popupAnchorW = width
+            popupAnchorH = totalH
+            popupAnchorX = -1
+            popupAnchorY = -1
+        } else if (popupAnchorW != width || popupAnchorH != totalH) {
+            pw.width = width
+            pw.height = totalH
+            popupAnchorW = width
+            popupAnchorH = totalH
+            popupAnchorX = -1
+            popupAnchorY = -1
         }
-        val pw = PopupWindow(tv, popupW, popupH, false).apply {
-            isClippingEnabled = false
-            isTouchable = false
-            isFocusable = false
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        if (!pw.isShowing || popupAnchorX < 0) {
+            getLocationInWindow(popupLoc)
+            val winX = popupLoc[0]
+            val winY = popupLoc[1] - popupTopExtra
+            runCatching {
+                if (pw.isShowing) {
+                    pw.update(winX, winY, width, totalH)
+                } else {
+                    pw.showAtLocation(this, Gravity.TOP or Gravity.START, winX, winY)
+                }
+                popupAnchorX = winX
+                popupAnchorY = winY
+            }
         }
-        keyPopup = pw
-        keyPopupText = tv
-        return pw to tv
+        return bv
     }
 
     private fun showKeyPopup(k: KeyCap) {
-        if (!shouldShowPopup(k) || !isAttachedToWindow || windowToken == null) return
+        if (!shouldShowPopup(k)) return
         handler.removeCallbacks(popupHideRunnable)
-        val (pw, tv) = ensurePopupCreated()
-        tv.animate().cancel()
-        tv.text = k.label
-        tv.setTextColor(ScarletPalette.TEXT_MAIN)
-        tv.background = ScarletPalette.boxDrawable(
-            fill = ScarletPalette.KEY_ACCENT_BG,
-            stroke = ScarletPalette.SCARLET_BRIGHT,
-            strokePx = ScarletPalette.dpMin1(context, 1.5f),
-            radiusPx = ScarletPalette.dpF(context, 6f)
-        )
-        tv.alpha = 1f
-        tv.scaleX = 0.85f
-        tv.scaleY = 0.85f
-
-        getLocationInWindow(popupLoc)
-        val localX = (k.rect.centerX() - popupW / 2f).roundToInt()
-            .coerceIn(popupEdgePad, (width - popupW - popupEdgePad).coerceAtLeast(popupEdgePad))
-        val localY = (k.rect.top - popupH - popupGap).roundToInt()
-        val winX = popupLoc[0] + localX
-        val winY = popupLoc[1] + localY
-
-        runCatching {
-            if (pw.isShowing) {
-                pw.update(winX, winY, popupW, popupH)
-            } else {
-                pw.showAtLocation(this, Gravity.TOP or Gravity.START, winX, winY)
-            }
-        }
-        tv.animate()
-            .scaleX(1.0f)
-            .scaleY(1.0f)
-            .setDuration(55L)
-            .setInterpolator(popupOvershoot)
-            .start()
+        val bv = ensurePopupMounted() ?: return
+        bv.showBubble(k.rect.centerX(), popupTopExtra + k.rect.top - popupGap, k.label)
     }
 
     private fun schedulePopupHide() {
-        if (keyPopup?.isShowing != true) return
         handler.removeCallbacks(popupHideRunnable)
-        handler.postDelayed(popupHideRunnable, 65L)
+        handler.postDelayed(popupHideRunnable, 55L)
     }
 
     private fun soundKindForOutput(out: String): Int = when (out) {
@@ -339,6 +422,8 @@ class ScarletImeView(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        popupAnchorX = -1
+        popupAnchorY = -1
         rebuildKeys()
     }
 
@@ -451,11 +536,15 @@ class ScarletImeView(
             symPage == 0 -> "qwertyuiop".map { letterSpec(it) }
             symPage == 2 ->
                 listOf("₹", "€", "£", "¥", "λ", "»", "«", "→", "←", "•").map { KeySpec(it, it, 1f) }
+            symPage == 3 ->
+                listOf("👍", "❤️", "😂", "🔥", "🙏", "👌", "✅", "⚡").map { KeySpec(it, it, 1.25f) }
             else -> listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")").map { KeySpec(it, it, 1f) }
         }
 
         val r2 = when {
             symPage == 0 -> "asdfghjkl".map { letterSpec(it) }
+            symPage == 3 ->
+                listOf("🩸", "🎯", "📌", "🚀", "📞", "📍", "₹").map { KeySpec(it, it, 1f) }
             mode == Mode.CODE && symPage == 1 ->
                 listOf("-", "_", "+", "\\", "/", "|", "~", "`").map { KeySpec(it, it, 1.25f) }
             mode == Mode.CODE && symPage == 2 ->
@@ -467,6 +556,8 @@ class ScarletImeView(
 
         val r3Center = when {
             symPage == 0 -> "zxcvbnm".map { letterSpec(it) }
+            symPage == 3 ->
+                listOf("⏰", "🔒", "📁", "💬", "✨").map { KeySpec(it, it, 1.4f) }
             mode == Mode.CODE && symPage == 1 ->
                 listOf(":", ";", "'", "\"", "<", ">", "?").map { KeySpec(it, it, 1f) }
             mode == Mode.CODE && symPage == 2 ->
@@ -482,7 +573,8 @@ class ScarletImeView(
 
         val symLbl = when (symPage) {
             1 -> "SY2"
-            2 -> "ABC"
+            2 -> "EMO"
+            3 -> "ABC"
             else -> "SYM"
         }
         val r4 = listOf(
@@ -550,7 +642,13 @@ class ScarletImeView(
                     spec.output == " " -> smallTextSizePx
                     spec.output == "," || spec.output == "." -> punctTextSizePx
                     spec.output == "|" || spec.output == "/" || spec.output == ">" -> utilSymTextSizePx
-                    spec.output == "SPECIAL:HIDE" -> utilSymTextSizePx
+                    spec.output == "SPECIAL:LEFT" || spec.output == "SPECIAL:RIGHT" ||
+                        spec.output == "SPECIAL:UP" || spec.output == "SPECIAL:DOWN" ||
+                        spec.output == "SPECIAL:HIDE" -> arrowTextSizePx
+                    symPage == 3 && !spec.output.startsWith("SPECIAL:") &&
+                        spec.output != "SHIFT" && spec.output != "BKSP" &&
+                        spec.output != "SYM" && spec.output != "ENTER" &&
+                        !spec.output.all { it.isDigit() } -> emojiTextSizePx
                     spec.label.length >= 6 -> tinyTextSizePx
                     spec.label.length > 2 -> smallTextSizePx
                     else -> baseTextSizePx
@@ -612,7 +710,9 @@ class ScarletImeView(
                 k.isAccent || pressed || k.isLit -> ScarletPalette.TEXT_MAIN
                 k.output == "," || k.output == "." -> ScarletPalette.TEXT_MAIN
                 k.output == "|" || k.output == "/" || k.output == ">" -> ScarletPalette.TEXT_BODY
-                k.output == "SPECIAL:HIDE" -> ScarletPalette.TEXT_BODY
+                k.output == "SPECIAL:LEFT" || k.output == "SPECIAL:RIGHT" ||
+                    k.output == "SPECIAL:UP" || k.output == "SPECIAL:DOWN" ||
+                    k.output == "SPECIAL:HIDE" -> ScarletPalette.TEXT_MAIN
                 k.isSpecial && k.output != " " -> ScarletPalette.TEXT_BODY
                 else -> ScarletPalette.SCARLET_BRIGHT
             }
@@ -766,7 +866,7 @@ class ScarletImeView(
                 rebuildKeys()
             }
             k.output == "SYM" -> {
-                symPage = (symPage + 1) % 3
+                symPage = if (mode == Mode.LOCK) (symPage + 1) % 3 else (symPage + 1) % 4
                 rebuildKeys()
             }
             k.output == "BKSP" -> listener.onBackspace()
