@@ -427,12 +427,6 @@ object ScarletCommandCatalog {
             categoryId = 8, keywords = listOf("pomodoro", "countdown", "focus"), actionCodes = listOf(27)
         ),
         CommandEntry(
-            name = "preset", args = "[list|normal|comm|dev|night|minimal]", aliases = emptyList(), badge = Badge.INSTANT,
-            summary = "Apply a safe workspace preset (also in `config -> [UI]`; never hides prompt or weakens gates).",
-            example = "preset normal", example2 = "preset dev",
-            categoryId = 8, keywords = listOf("mode", "workspace", "normal", "reset", "night", "minimal"), actionCodes = listOf(24)
-        ),
-        CommandEntry(
             name = "clear", args = "", aliases = listOf("cls"), badge = Badge.INSTANT,
             summary = "Clear visible scrollback & saved scrollback.json (cursor jumps to top).",
             example = "clear", example2 = "cls",

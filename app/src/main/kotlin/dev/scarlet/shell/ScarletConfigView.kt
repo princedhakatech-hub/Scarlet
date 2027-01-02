@@ -30,7 +30,6 @@ class ScarletConfigView(
     private val onRequireGate: (String) -> Unit = {},
     private val onSoundPreview: () -> Unit = {},
     private val onRunCommand: (String) -> Unit = {},
-    private val onApplyPreset: (String) -> Unit = {},
     private val onOpenStats: () -> Unit = {},
     private val recipeCountProvider: () -> Int = { 0 },
     private val onClose: () -> Unit
@@ -162,7 +161,6 @@ class ScarletConfigView(
     }
 
     private fun buildUiTab() {
-        addWorkspacePresetsRow()
         addOptionRow("theme", "5 OLED presets (blood/crimson/ember/sunlight/hud)", prefs.themeId.uppercase(), ScarletPalette.TEXT_MAIN) {
             val themes = listOf("blood", "crimson", "ember", "sunlight", "hud")
             val next = themes[(themes.indexOf(prefs.themeId) + 1) % themes.size]
@@ -449,77 +447,6 @@ class ScarletConfigView(
             gravity = Gravity.CENTER
             setTextColor(ScarletPalette.TEXT_DIM)
             setPadding(0, dp(18f), 0, dp(6f))
-        })
-    }
-
-    private fun addWorkspacePresetsRow() {
-        val card = LinearLayout(context).apply {
-            orientation = VERTICAL
-            background = ScarletPalette.boxDrawable(
-                fill = ScarletPalette.KEY_BG,
-                stroke = ScarletPalette.BORDER_DIM,
-                strokePx = dpMin1(1f),
-                radiusPx = ScarletPalette.dpF(context, 3f)
-            )
-            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
-        }
-        val cur = prefs.lastPresetId.ifEmpty { "none" }.uppercase()
-        val top = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        top.addView(TextView(context).apply {
-            text = "presets"
-            typeface = ScarletPalette.MONO
-            textSize = 13f
-            setTextColor(ScarletPalette.TEXT_MAIN)
-        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(TextView(context).apply {
-            text = "[$cur]"
-            typeface = ScarletPalette.MONO_BOLD
-            textSize = 11f
-            setTextColor(ScarletPalette.SCARLET_BRIGHT)
-        })
-        card.addView(top)
-
-        val rows = listOf(
-            listOf("normal" to "NORMAL", "comm" to "COMM", "dev" to "DEV (KB)"),
-            listOf("night" to "NIGHT", "minimal" to "MINIMAL")
-        )
-        for (items in rows) {
-            val chipRow = LinearLayout(context).apply {
-                orientation = HORIZONTAL
-                setPadding(0, dp(7f), 0, 0)
-            }
-            for ((i, pair) in items.withIndex()) {
-                val (id, label) = pair
-                val active = (prefs.lastPresetId == id)
-                chipRow.addView(TextView(context).apply {
-                    text = if (active) "$label*" else label
-                    typeface = ScarletPalette.MONO_BOLD
-                    textSize = 10.5f
-                    gravity = Gravity.CENTER
-                    setTextColor(if (active) ScarletPalette.SCARLET_BRIGHT else ScarletPalette.TEXT_MAIN)
-                    background = ScarletPalette.boxDrawable(
-                        fill = if (active) ScarletPalette.KEY_PRESSED else ScarletPalette.BLACK,
-                        stroke = if (active) ScarletPalette.CRIMSON else ScarletPalette.BORDER_DIM,
-                        strokePx = dpMin1(1f),
-                        radiusPx = ScarletPalette.dpF(context, 3f)
-                    )
-                    setPadding(dp(4f), dp(6f), dp(4f), dp(6f))
-                    setOnClickListener {
-                        if (prefs.hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        onApplyPreset(id)
-                        rebuild()
-                    }
-                }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = if (i < items.lastIndex) dp(5f) else 0
-                })
-            }
-            card.addView(chipRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        }
-        listContainer.addView(card, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(8f)
         })
     }
 

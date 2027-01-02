@@ -37,7 +37,6 @@ object ScarletBackup {
         root.put("immersive_status_bar", prefs.immersiveStatusBar)
         root.put("cmd_timestamps", prefs.cmdTimestamps)
         root.put("prism_bg", prefs.prismBgEnabled)
-        root.put("last_preset", prefs.lastPresetId)
         if (recipes != null) root.put("recipes", recipes.exportJsonArray())
 
         val gatedArr = org.json.JSONArray()
@@ -133,11 +132,7 @@ object ScarletBackup {
         if (root.has("immersive_status_bar")) { prefs.immersiveStatusBar = root.optBoolean("immersive_status_bar", true); restoredSettings++ }
         if (root.has("cmd_timestamps")) { prefs.cmdTimestamps = root.optBoolean("cmd_timestamps", true); restoredSettings++ }
         if (root.has("prism_bg")) { prefs.prismBgEnabled = root.optBoolean("prism_bg", true); restoredSettings++ }
-        if (root.has("last_preset")) {
-            val p = root.optString("last_preset", "").trim().lowercase()
-            if (p in ScarletPrefs.VALID_PRESETS) { prefs.lastPresetId = p; restoredSettings++ } else skipped++
-        }
-        // Legacy `pinned_drawer_cmds` from v0.0.38–v0.0.39 backups is safely ignored (drawer removed in v0.0.40).
+        // Legacy `last_preset` and `pinned_drawer_cmds` from older backups are safely ignored.
 
         var restoredGates = 0
         root.optJSONArray("gated_packages")?.let { arr ->

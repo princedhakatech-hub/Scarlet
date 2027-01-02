@@ -275,7 +275,7 @@ class MainActivity : Activity() {
                 terminalView.showPostUpdateBanner(null)
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.43"
+                }.getOrNull() ?: "0.0.44"
                 openReleaseChangelog(targetTag = "v$curVer")
             },
             onDismissPostUpdate = {
@@ -324,7 +324,7 @@ class MainActivity : Activity() {
             onOpenChangelog = {
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.43"
+                }.getOrNull() ?: "0.0.44"
                 val tag = availableUpdateTag ?: "v$curVer"
                 val url = if (availableUpdateTag != null) availableUpdateHtmlUrl else null
                 openReleaseChangelog(targetTag = tag, candidateUrl = url)
@@ -346,7 +346,6 @@ class MainActivity : Activity() {
             },
             onSoundPreview = { soundEngine.playKey(ScarletSoundEngine.KEY_ENTER, forcePreview = true) },
             onRunCommand = { cmd -> executeCommand(cmd) },
-            onApplyPreset = { id -> applyPreset(id) },
             onOpenStats = { openDashboard() },
             recipeCountProvider = { recipes.allIds().size },
             onClose = { closeOverlays() }
@@ -402,7 +401,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.43"
+        }.getOrNull() ?: "0.0.44"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -850,93 +849,6 @@ class MainActivity : Activity() {
         dashboardView.visibility = View.VISIBLE
     }
 
-    private fun applyPreset(rawId: String) {
-        val id = rawId.trim().lowercase(Locale.ROOT)
-        // Security invariant: presets NEVER weaken gates, lock length, or relock policy!
-        val desc = when (id) {
-            "normal", "reset" -> {
-                prefs.themeId = "blood"
-                prefs.fontScale = "md"
-                prefs.keyboardMode = "shell"
-                prefs.zenMode = false
-                prefs.pinnedHudText = ""
-                prefs.cmdTimestamps = true
-                prefs.prismBgEnabled = true
-                prefs.previewBarEnabled = true
-                prefs.kbPopup = true
-                prefs.kbSound = "blood"
-                "blood · md · SHELL · prism · timestamps · blood sound"
-            }
-            "comm" -> {
-                prefs.themeId = "crimson"
-                prefs.zenMode = false
-                prefs.prismBgEnabled = true
-                prefs.cmdTimestamps = true
-                prefs.kbSound = "blood"
-                "crimson · prism · timestamps · blood sound"
-            }
-            "dev" -> {
-                prefs.themeId = "hud"
-                prefs.fontScale = "sm"
-                prefs.keyboardMode = "code"
-                prefs.zenMode = false
-                prefs.previewBarEnabled = true
-                prefs.kbSound = "mech"
-                "hud · sm · KB: CODE (use `preset normal` for SHELL) · preview · mech"
-            }
-            "night" -> {
-                prefs.themeId = "ember"
-                prefs.zenMode = false
-                prefs.prismBgEnabled = false
-                prefs.immersiveStatusBar = true
-                prefs.kbSound = "off"
-                "ember · immersive · no prism · silent"
-            }
-            "minimal" -> {
-                prefs.themeId = "blood"
-                prefs.zenMode = false
-                prefs.prismBgEnabled = false
-                prefs.cmdTimestamps = false
-                prefs.previewBarEnabled = false
-                prefs.kbPopup = false
-                prefs.kbSound = "off"
-                "blood · no preview/popup/prism · silent"
-            }
-            else -> {
-                terminalView.appendDiagnostic(
-                    ScarletDiagnostics.format(
-                        ScarletDiagnostics.diagnoseUnknownSubcommand(
-                            "preset $rawId", "preset", rawId, listOf("list", "normal", "reset", "comm", "dev", "night", "minimal")
-                        )
-                    )
-                )
-                return
-            }
-        }
-        prefs.lastPresetId = if (id == "reset") "normal" else id
-        applyPreferences()
-        refreshHudBanner()
-        terminalView.appendOutput("[ok] preset `${if (id == "reset") "normal" else id}` applied ($desc)")
-    }
-
-    private fun handlePresetCommand(arg: String) {
-        val clean = arg.trim().lowercase(Locale.ROOT)
-        if (clean.isEmpty() || clean == "list") {
-            val cur = prefs.lastPresetId.ifEmpty { "(none)" }
-            terminalView.appendOutput(
-                "presets (active: $cur — never hides prompt or weakens gates):\n" +
-                    "  normal   blood · md · SHELL · prism · timestamps · blood (alias: reset)\n" +
-                    "  comm     crimson · prism · timestamps · blood\n" +
-                    "  dev      hud · sm · KB: CODE · preview · mech\n" +
-                    "  night    ember · immersive · no prism · silent\n" +
-                    "  minimal  blood · pure text · no preview/popup · silent\n" +
-                    "usage: preset <normal|comm|dev|night|minimal>"
-            )
-            return
-        }
-        applyPreset(clean)
-    }
-
     private fun maybeAutoRelockByTimeout() {
         if (prefs.isLocked) return
         val timeoutMs = when (prefs.relockPolicy) {
@@ -1336,8 +1248,7 @@ class MainActivity : Activity() {
 
         val lowCmd = trimmed.lowercase(Locale.ROOT)
         if (lowCmd == "preset" || lowCmd.startsWith("preset ")) {
-            val arg = if (trimmed.contains(' ')) trimmed.substringAfter(' ').trim() else ""
-            handlePresetCommand(arg)
+            terminalView.appendOutput("presets removed — adjust individual settings in `config` or run `kb shell|code`")
             return
         }
         if (lowCmd == "copy" || lowCmd.startsWith("copy ")) {
@@ -3191,7 +3102,7 @@ class MainActivity : Activity() {
     private fun openReleaseChangelog(targetTag: String? = null, candidateUrl: String? = null) {
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.43"
+        }.getOrNull() ?: "0.0.44"
         val url = ScarletUpdater.validateReleaseUrl(candidateUrl, targetTag ?: "v$curVer")
         if (url == null) {
             terminalView.appendOutput("[err] invalid release changelog URL")
@@ -3210,7 +3121,7 @@ class MainActivity : Activity() {
         val cached = ScarletUpdater.cachedReleaseSummary(prefs)
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.43"
+        }.getOrNull() ?: "0.0.44"
         if (cached != null) {
             val (tag, bullets, url) = cached
             terminalView.appendOutput("release notes ($tag):")

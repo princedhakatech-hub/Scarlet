@@ -50,7 +50,6 @@ class ScarletSuggestEngine(
             "gate" to listOf("games on", "games off", "cat social on", "cat social off", "cat entertainment on", "cat entertainment off", "cat games on", "cat games off", "cat all on", "cat all off"),
             "allow-temp" to listOf("list", "cancel "),
             "update" to listOf("check", "check --fresh", "now", "-y", "log", "notes", "changelog"),
-            "preset" to listOf("list", "normal", "reset", "comm", "dev", "night", "minimal"),
             "contact" to listOf("list", "set ", "rm "),
             "script" to listOf("list", "new ", "edit ", "run ", "rm "),
             "clip" to listOf("list", "use ", "qr ", "note ", "clear"),

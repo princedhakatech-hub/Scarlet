@@ -67,9 +67,6 @@ class ScarletPrefs(context: Context) {
         private const val KEY_CONTACT_ALIASES_JSON = "contact_aliases_json"
         private const val KEY_CMD_TIMESTAMPS = "cmd_timestamps"
         private const val KEY_PRISM_BG = "prism_bg"
-        private const val KEY_LAST_PRESET = "last_preset"
-
-        val VALID_PRESETS: Set<String> = setOf("normal", "comm", "dev", "night", "minimal", "")
 
         val PROMPT_PRESETS: List<String> = listOf(">", "$", "₹", "#", "λ", "»", "→", "€", "⚡", "🩸")
 
@@ -127,8 +124,8 @@ class ScarletPrefs(context: Context) {
             if (safeString(KEY_PINNED_HUD, "") == "DEEP FOCUS") {
                 ed.putString(KEY_PINNED_HUD, "")
             }
-            if (safeString(KEY_LAST_PRESET, "").trim().lowercase() == "focus") {
-                ed.putString(KEY_LAST_PRESET, "")
+            if (safeString("last_preset", "").trim().lowercase() == "focus") {
+                ed.putString("last_preset", "")
             }
             ed.apply()
         }
@@ -264,16 +261,6 @@ class ScarletPrefs(context: Context) {
     var prismBgEnabled: Boolean
         get() = safeBool(KEY_PRISM_BG, true)
         set(value) = prefs.edit().putBoolean(KEY_PRISM_BG, value).apply()
-
-    var lastPresetId: String
-        get() {
-            val v = safeString(KEY_LAST_PRESET, "").trim().lowercase()
-            return if (v in VALID_PRESETS) v else ""
-        }
-        set(value) {
-            val clean = value.trim().lowercase()
-            prefs.edit().putString(KEY_LAST_PRESET, if (clean in VALID_PRESETS) clean else "").apply()
-        }
 
     fun getGatedPackages(): MutableSet<String> {
         if (!prefs.contains(KEY_GATED_PACKAGES_JSON)) {

@@ -126,15 +126,6 @@ class TerminalView(
     val imeView: ScarletImeView
 
     private var cursorOn = true
-    private val suggestEngine = ScarletSuggestEngine(
-        builtins = tabBuiltins,
-        onExtraCommands = { onExtraCompletions() },
-        onVisibleApps = { onVisibleApps() },
-        onContactAliases = { onContactAliases() },
-        onNoteNames = { onNoteNames() },
-        onScriptNames = { onScriptNames() }
-    )
-
     private var currentTime = "00:00"
     private var swipeStartX = -1f
     private var swipeStartY = -1f
@@ -186,7 +177,6 @@ class TerminalView(
         "config", "tab new", "tab next", "tab prev", "tab close", "tab clear", "tab clear ", "tab list",
         "theme blood", "theme crimson", "theme ember", "theme sunlight", "theme hud",
         "note", "notes", "hud ", "hud clear", "timer ",
-        "preset", "preset list", "preset normal", "preset reset", "preset comm", "preset dev", "preset night", "preset minimal",
         "setup", "stats", "diag",
         "sysinfo", "si", "lock", "locklen ", "relock ",
         "clear", "cls", "help", "commands", "cmds", "man ", "cmd", "cmd ls", "cmd cats", "cmd cat ", "cmd add ", "cmd rm ", "cmd run ",
@@ -219,6 +209,15 @@ class TerminalView(
         "prompt", "prompt ", "prompt reset",
         "relock gate", "relock screen-strict", "relock screen", "relock 5m", "relock 15m", "relock 30m", "relock off",
         "voice", "sh ", "sos", "sos set "
+    )
+
+    private val suggestEngine = ScarletSuggestEngine(
+        builtins = tabBuiltins,
+        onExtraCommands = { onExtraCompletions() },
+        onVisibleApps = { onVisibleApps() },
+        onContactAliases = { onContactAliases() },
+        onNoteNames = { onNoteNames() },
+        onScriptNames = { onScriptNames() }
     )
 
     init {
