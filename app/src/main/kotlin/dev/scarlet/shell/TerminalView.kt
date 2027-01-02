@@ -68,6 +68,9 @@ class TerminalView(
 
     private val lines = mutableListOf<LogLine>()
     private val currentInput = StringBuilder()
+    private val promptSb = SpannableStringBuilder()
+    private val previewRunnable = Runnable { computeAndApplyPreview() }
+    private var cachedCompletions: List<String>? = null
     private var cursorIndex = 0
     private var isCodeMode = false
     private var isFallbackMode = false
@@ -411,6 +414,7 @@ class TerminalView(
         promptView = TextView(context).apply {
             typeface = ScarletPalette.MONO
             textSize = 14f
+            minLines = 1
             setLineSpacing(dp(3f).toFloat(), 1f)
             setPadding(0, dp(2f), 0, dp(6f))
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -426,16 +430,21 @@ class TerminalView(
         consoleHost.addView(scrollView, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(consoleHost, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // Live inline calc / fuzzy app / command preview strip (tappable!)
+        // Live inline calc / fuzzy app / command preview strip — fixed height prevents per-keypress requestLayout()!
         previewLine = TextView(context).apply {
             typeface = ScarletPalette.MONO
             textSize = 11f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
             setTextColor(ScarletPalette.AMBER_WARN)
             setBackgroundColor(ScarletPalette.KEY_BG)
-            setPadding(dp(16f), dp(5f), dp(16f), dp(5f))
-            visibility = View.GONE
+            setPadding(dp(16f), 0, dp(16f), 0)
+            text = ""
+            visibility = View.VISIBLE
             setOnClickListener {
                 val txt = currentInput.toString().trim()
+                if (txt.isEmpty()) return@setOnClickListener
                 if (txt.startsWith("=")) {
                     val v = ScarletCalc.evaluate(txt.substring(1))
                     if (v != null) appendOutput("= $v")
@@ -444,7 +453,7 @@ class TerminalView(
                 }
             }
         }
-        addView(previewLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(previewLine, LayoutParams(LayoutParams.MATCH_PARENT, dp(24f)))
 
         hintDivider = ScarletPalette.dividerLine(context)
         addView(hintDivider, LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
@@ -464,8 +473,8 @@ class TerminalView(
                 currentInput.insert(cursorIndex, text)
                 cursorIndex += text.length
                 renderPrompt()
-                updatePreview()
-                scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
+                schedulePreview()
+                scrollToBottomIfAway()
             }
 
             override fun onBackspace() {
@@ -473,7 +482,7 @@ class TerminalView(
                     currentInput.deleteCharAt(cursorIndex - 1)
                     cursorIndex--
                     renderPrompt()
-                    updatePreview()
+                    schedulePreview()
                 }
             }
 
@@ -481,7 +490,7 @@ class TerminalView(
                 val cmd = currentInput.toString()
                 currentInput.clear()
                 cursorIndex = 0
-                updatePreview()
+                clearPreviewImmediate()
                 onSubmitCommand(cmd)
                 renderPrompt()
                 scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
@@ -816,14 +825,48 @@ class TerminalView(
         renderPrompt()
     }
 
-    private fun updatePreview() {
+    fun invalidateCompletionsCache() {
+        cachedCompletions = null
+    }
+
+    private fun mergedCompletions(): List<String> {
+        val existing = cachedCompletions
+        if (existing != null) return existing
+        val built = (tabBuiltins + onExtraCompletions()).distinct()
+        cachedCompletions = built
+        return built
+    }
+
+    private fun clearPreviewImmediate() {
+        removeCallbacks(previewRunnable)
+        if (previewLine.text.isNotEmpty()) previewLine.text = ""
+    }
+
+    private fun schedulePreview() {
+        removeCallbacks(previewRunnable)
         if (!previewEnabled) {
-            previewLine.visibility = View.GONE
+            if (previewLine.text.isNotEmpty()) previewLine.text = ""
+            return
+        }
+        if (currentInput.isEmpty()) {
+            if (previewLine.text.isNotEmpty()) previewLine.text = ""
+            return
+        }
+        postDelayed(previewRunnable, 35L)
+    }
+
+    private fun updatePreview() {
+        schedulePreview()
+    }
+
+    private fun computeAndApplyPreview() {
+        if (!previewEnabled) {
+            if (previewLine.text.isNotEmpty()) previewLine.text = ""
             return
         }
         val raw = currentInput.toString().trim()
         if (raw.isEmpty()) {
-            previewLine.visibility = View.GONE
+            if (previewLine.text.isNotEmpty()) previewLine.text = ""
             return
         }
         val lower = raw.lowercase(java.util.Locale.ROOT)
@@ -838,16 +881,19 @@ class TerminalView(
                 if (matches.isNotEmpty()) "match -> ${matches.take(4).joinToString(" | ")}" else null
             }
             else -> {
-                val allBuiltins = tabBuiltins + onExtraCompletions()
-                val matches = allBuiltins.distinct().filter { it.startsWith(lower) && it != lower }
+                val matches = mergedCompletions().filter { it.startsWith(lower) && it != lower }
                 if (matches.isNotEmpty()) "hint -> ${matches.take(4).joinToString(" | ")}" else null
             }
         }
-        if (preview == null) {
-            previewLine.visibility = View.GONE
-        } else {
-            previewLine.text = preview
-            previewLine.visibility = View.VISIBLE
+        val nextText = preview.orEmpty()
+        if (previewLine.text.toString() != nextText) previewLine.text = nextText
+    }
+
+    private fun scrollToBottomIfAway() {
+        val child = scrollView.getChildAt(0) ?: return
+        val dist = child.bottom - (scrollView.height + scrollView.scrollY)
+        if (dist > dp(12f)) {
+            scrollView.scrollTo(0, (child.bottom - scrollView.height).coerceAtLeast(0))
         }
     }
 
@@ -877,7 +923,7 @@ class TerminalView(
         }
 
         val p = raw.trim().lowercase(java.util.Locale.ROOT)
-        val matches = (tabBuiltins + onExtraCompletions()).distinct().filter { it.startsWith(p) && it != p }
+        val matches = mergedCompletions().filter { it.startsWith(p) && it != p }
         when {
             matches.size == 1 -> {
                 currentInput.clear()
@@ -1219,7 +1265,9 @@ class TerminalView(
 
     private fun renderPrompt() {
         val promptLabel = formatPromptLabel()
-        val sb = SpannableStringBuilder()
+        val sb = promptSb
+        sb.clear()
+        sb.clearSpans()
 
         val pStart = sb.length
         sb.append(promptLabel)

@@ -362,7 +362,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.30"
+        }.getOrNull() ?: "0.0.31"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -600,6 +600,7 @@ class MainActivity : Activity() {
         registerClipListener()
         actions.resetNetSpeedBaseline()
         actions.refreshApps()
+        terminalView.invalidateCompletionsCache()
         maybeAutoRelockByTimeout()
         checkExpiredTempUnlocks()
         ScarletTempReturnReceiver.cancelNotification(this)
@@ -1073,6 +1074,40 @@ class MainActivity : Activity() {
     private fun executeCommand(raw: String, depth: Int = 0) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return
+        if (trimmed.equals("msgs", ignoreCase = true) || trimmed.equals("msg", ignoreCase = true)) {
+            handleNotifCommand("__msgs__")
+            return
+        }
+        val lowCmd = trimmed.lowercase(Locale.ROOT)
+        if (lowCmd.startsWith("msgs ") || lowCmd.startsWith("msg ")) {
+            val sub = lowCmd.substringAfter(' ').trim()
+            val mappedFilter = when (sub) {
+                "wa", "whatsapp" -> "whatsapp"
+                "tg", "telegram" -> "telegram"
+                "sms", "mms" -> "messaging"
+                "mail", "gmail" -> "gmail"
+                else -> sub
+            }
+            val list = ScarletNotifService.list(
+                context = this,
+                filter = mappedFilter,
+                packagesFilter = if (sub in setOf("wa", "whatsapp", "tg", "telegram", "sms", "mms", "mail", "gmail")) ScarletNotifService.MESSAGING_PKGS else null,
+                prioritizeChat = false
+            )
+            if (list.isEmpty()) {
+                terminalView.appendOutput("no active messages matching `$sub`")
+            } else {
+                val sb = StringBuilder()
+                for (n in list) {
+                    val replyBadge = if (n.hasReply) " [R]" else ""
+                    val snippet = listOf(n.title, n.text).filter { it.isNotEmpty() }.joinToString(": ").take(72)
+                    sb.append("  [${n.id}]$replyBadge ${n.appLabel} — $snippet\n")
+                }
+                sb.append("  tip: reply <id> <text> (RAM-only)")
+                terminalView.appendOutput(sb.toString().trimEnd())
+            }
+            return
+        }
         if (depth >= MAX_CHAIN_DEPTH) {
             terminalView.appendOutput("[err] max chain/alias depth ($MAX_CHAIN_DEPTH) reached")
             return
@@ -1567,6 +1602,7 @@ class MainActivity : Activity() {
             val k = arg.trim()
             if (map.remove(k) != null) {
                 prefs.saveAliases(map)
+                terminalView.invalidateCompletionsCache()
                 terminalView.appendOutput("[ok] removed alias '$k'")
             } else terminalView.appendOutput("[err] alias not found: $k")
             return
@@ -1589,6 +1625,7 @@ class MainActivity : Activity() {
         }
         map[k] = v
         prefs.saveAliases(map)
+        terminalView.invalidateCompletionsCache()
         terminalView.appendOutput("[ok] alias $k -> $v")
     }
 
@@ -1599,6 +1636,7 @@ class MainActivity : Activity() {
             val k = arg.trim()
             if (map.remove(k) != null) {
                 prefs.saveMacros(map)
+                terminalView.invalidateCompletionsCache()
                 terminalView.appendOutput("[ok] removed macro '$k'")
             } else terminalView.appendOutput("[err] macro not found: $k")
             return
@@ -1617,6 +1655,7 @@ class MainActivity : Activity() {
         }
         map[k] = v
         prefs.saveMacros(map)
+        terminalView.invalidateCompletionsCache()
         terminalView.appendOutput("[ok] macro $k -> $v")
     }
 
@@ -1889,7 +1928,8 @@ class MainActivity : Activity() {
         val list = ScarletNotifService.list(
             context = this,
             filter = filter,
-            packagesFilter = if (isMsgsOnly) ScarletNotifService.MESSAGING_PKGS else null
+            packagesFilter = if (isMsgsOnly) ScarletNotifService.MESSAGING_PKGS else null,
+            prioritizeChat = isMsgsOnly
         )
         if (list.isEmpty()) {
             terminalView.appendOutput(
@@ -1898,12 +1938,15 @@ class MainActivity : Activity() {
             )
         } else {
             val sb = StringBuilder()
+            if (isMsgsOnly && list.none { it.pkg in ScarletNotifService.CHAT_SMS_PKGS }) {
+                sb.append("  (no active WhatsApp/Telegram/SMS — showing newest Gmail below)\n")
+            }
             for (n in list) {
                 val replyBadge = if (n.hasReply) " [R]" else ""
                 val snippet = listOf(n.title, n.text).filter { it.isNotEmpty() }.joinToString(": ").take(72)
                 sb.append("  [${n.id}]$replyBadge ${n.appLabel} — $snippet\n")
             }
-            if (isMsgsOnly) sb.append("  tip: reply <id> <text> (RAM-only, no app opened)")
+            if (isMsgsOnly) sb.append("  tip: reply <id> <text> (RAM-only) · filter: msgs wa|tg|sms|mail")
             terminalView.appendOutput(sb.toString().trimEnd())
         }
     }
@@ -2141,6 +2184,7 @@ class MainActivity : Activity() {
                     tier = tier, desc = desc, example = id, confirm = confirm, builtin = false
                 )
                 if (recipes.put(recipe)) {
+                    terminalView.invalidateCompletionsCache()
                     terminalView.appendOutput("[ok] saved recipe $id ($type [$tier])")
                 } else {
                     terminalView.appendOutput("[err] failed to save recipe (max 200 reached?)")
@@ -2152,7 +2196,10 @@ class MainActivity : Activity() {
                     terminalView.appendOutput("[err] usage: cmd rm <cat.name>")
                     return
                 }
-                if (recipes.remove(id)) terminalView.appendOutput("[ok] removed recipe $id")
+                if (recipes.remove(id)) {
+                    terminalView.invalidateCompletionsCache()
+                    terminalView.appendOutput("[ok] removed recipe $id")
+                }
                 else terminalView.appendOutput("[err] recipe not found: $id")
             }
             "run" -> {
