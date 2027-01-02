@@ -1,8 +1,8 @@
-# SCARLET v0.0.28 — Custom Monolithic Prism Logo & Background
+# SCARLET v0.0.29 — Visible Prism Fix, Splash Icon & Zero-Dead-Pixel Keyboard
 
-- **Custom App Icon (`ic_launcher_prism.jpg`, `13 KB`):** Replaced the vector launcher foreground with your custom fractured obsidian-and-crimson prism artwork centered inside the adaptive safe zone (`62%` height on pure `#000000` OLED black; keeps vector `<monochrome>` for Material You themed icons).
-- **Visible In-App OLED Background (`scarlet_prism_art.jpg`, `37.5 KB`):**
-  - Rendered behind the terminal scrollback centered in the open middle (`248×350dp`, **`alpha = 0.58f`**) — clearly visible, moody, and crisp while text remains razor-sharp (never behind keyboard keys!).
-  - Rendered faintly above the lock screen challenge box (`170×240dp`, **`alpha = 0.42f`**).
-  - Controlled by **`prism background`** toggle in Config → `[UI]` (synced in `scarlet-backup.json` as `"prism_bg"`).
-- Pure `#000000` clamped corners — zero gray box artifacts, zero new permissions, only `~50 KB` total asset footprint.
+- **Fixed Invisible Prism Background (`TerminalView` + `LockScreenView`):** `applyThemeAndFont()` / `applyTheme()` previously painted solid `#000000` over `scrollView`, `consoleContainer`, `promptView`, and `centerScroll` right on top of `prismBgView`! Making them transparent lets your custom monolithic prism (`scarlet_prism_art.jpg`) shine cleanly behind the text (`0.58f` terminal, `0.42f` lock screen, never behind keyboard keys).
+- **Updated Android 12–15 Splash Icon (`values-v31/themes.xml`):** Pointed `windowSplashScreenAnimatedIcon` directly to `@drawable/ic_launcher_prism` so the launch splash matches the custom monolithic prism icon.
+- **Zero-Dead-Pixel Gboard-Grade Touch Accuracy (`ScarletImeView`):**
+  - Separate `KeyCap.hitRect` preserves crisp visual gaps & stagger while extending hitboxes across half-gaps and all outer margins (left of **`A`**, right of **`L`**, top/bottom edges).
+  - Squared-distance nearest-center fallback eliminates edge dead pixels.
+  - Slight thumb roll into a gap **never drops the keypress** (`oldIdx` stays latched inside expanded `hitRect`), and sliding onto a neighbor immediately syncs the popup bubble to match the exact output letter.

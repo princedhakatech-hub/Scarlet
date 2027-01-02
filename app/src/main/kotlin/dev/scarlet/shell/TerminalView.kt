@@ -766,9 +766,9 @@ class TerminalView(
     fun applyThemeAndFont(fontScale: String) {
         val mult = ScarletPalette.fontMultiplier(fontScale)
         setBackgroundColor(ScarletPalette.BLACK)
-        scrollView.setBackgroundColor(ScarletPalette.BLACK)
-        consoleContainer.setBackgroundColor(ScarletPalette.BLACK)
-        promptView.setBackgroundColor(ScarletPalette.BLACK)
+        scrollView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        consoleContainer.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        promptView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         topDivider.setBackgroundColor(ScarletPalette.BORDER_DIM)
         tabDivider.setBackgroundColor(ScarletPalette.BORDER_DIM)
         tabBarRow.setBackgroundColor(ScarletPalette.KEY_BG)

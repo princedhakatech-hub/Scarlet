@@ -64,6 +64,7 @@ class ScarletImeView(
         val label: String,
         val output: String,
         val rect: RectF,
+        val hitRect: RectF,
         val textSize: Float,
         val baselineY: Float,
         val isAccent: Boolean,
@@ -286,7 +287,8 @@ class ScarletImeView(
     private var spaceScrubLastX = 0f
     private var spaceScrubMoved = false
     private val scrubStepPx = ScarletPalette.dpF(context, 12f).coerceAtLeast(18f)
-    private val touchSlopPx = ScarletPalette.dpF(context, 6f)
+    private val touchSlopPx = ScarletPalette.dpF(context, 10f)
+    private val nearestFallbackDistSq = ScarletPalette.dpF(context, 28f).let { it * it }
 
     // Precomputed drawing assets (zero allocation in onDraw)
     private val cornerPx = ScarletPalette.dpF(context, 3.5f)
@@ -612,15 +614,21 @@ class ScarletImeView(
         val totalWeightY = rows.sumOf { it.weightY.toDouble() }.toFloat()
         val availH = h - padTop - padBottom - gapY * (rows.size - 1)
 
+        val halfGapX = gapX / 2f
+        val halfGapY = gapY / 2f
         var y = padTop
-        for (row in rows) {
+        for (rowIdx in rows.indices) {
+            val row = rows[rowIdx]
             val rowH = availH * (row.weightY / totalWeightY)
             val totalWeightX = row.items.sumOf { it.weight.toDouble() }.toFloat()
             val sideInset = if (row.insetHomeRow) (w * 0.045f) else 0f
             val availW = w - padX * 2f - sideInset * 2f - gapX * (row.items.size - 1)
+            val hitTop = if (rowIdx == 0) 0f else (y - halfGapY)
+            val hitBottom = if (rowIdx == rows.lastIndex) h else (y + rowH + halfGapY)
 
             var x = padX + sideInset
-            for (spec in row.items) {
+            for (colIdx in row.items.indices) {
+                val spec = row.items[colIdx]
                 val kw = availW * (spec.weight / totalWeightX)
                 // Integer pixel snapping keeps 1px OLED borders razor sharp!
                 val l = x.roundToInt().toFloat()
@@ -628,6 +636,10 @@ class ScarletImeView(
                 val r = (x + kw).roundToInt().toFloat()
                 val b = (y + rowH).roundToInt().toFloat()
                 val rect = RectF(l, t, r, b)
+                // Zero-dead-pixel hitRect extends across half-gaps AND edge margins (e.g. left of A / right of L)
+                val hitLeft = if (colIdx == 0) 0f else (x - halfGapX)
+                val hitRight = if (colIdx == row.items.lastIndex) w else (x + kw + halfGapX)
+                val hitRect = RectF(hitLeft, hitTop, hitRight, hitBottom)
 
                 val isAccent = spec.output == "ENTER"
                 val isSpecial = spec.output.startsWith("SPECIAL:") ||
@@ -656,7 +668,7 @@ class ScarletImeView(
                 metricProbe.textSize = ts
                 val baseline = rect.centerY() - (metricProbe.descent() + metricProbe.ascent()) / 2f
 
-                keys.add(KeyCap(spec.label, spec.output, rect, ts, baseline, isAccent, isSpecial, isLit))
+                keys.add(KeyCap(spec.label, spec.output, rect, hitRect, ts, baseline, isAccent, isSpecial, isLit))
                 x += kw + gapX
             }
             y += rowH + gapY
@@ -670,16 +682,27 @@ class ScarletImeView(
         return false
     }
 
-    private fun findKeyAt(x: Float, y: Float, slop: Float = 0f): Int {
+    private fun findKeyAt(x: Float, y: Float): Int {
         for (i in keys.indices) {
-            val r = keys[i].rect
-            if (x >= r.left - slop && x <= r.right + slop &&
-                y >= r.top - slop && y <= r.bottom + slop
-            ) {
+            val hr = keys[i].hitRect
+            if (x >= hr.left && x <= hr.right && y >= hr.top && y <= hr.bottom) {
                 return i
             }
         }
-        return -1
+        // Nearest-center fallback (squared distance, zero sqrt) eliminates rare edge dead pixels
+        var bestIdx = -1
+        var bestDistSq = nearestFallbackDistSq
+        for (i in keys.indices) {
+            val r = keys[i].rect
+            val dx = x - r.centerX()
+            val dy = y - r.centerY()
+            val dSq = dx * dx + dy * dy
+            if (dSq <= bestDistSq) {
+                bestDistSq = dSq
+                bestIdx = i
+            }
+        }
+        return bestIdx
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -770,18 +793,21 @@ class ScarletImeView(
 
                     val oldIdx = pointerKeys.get(pid, -1)
                     val newIdx = if (oldIdx in keys.indices) {
-                        // Slop forgiveness: stay latched on current key if thumb slides slightly
-                        val r = keys[oldIdx].rect
-                        if (x >= r.left - touchSlopPx && x <= r.right + touchSlopPx &&
-                            y >= r.top - touchSlopPx && y <= r.bottom + touchSlopPx
+                        // Latch inside expanded hitRect so slight thumb roll never jumps or cancels!
+                        val hr = keys[oldIdx].hitRect
+                        if (x >= hr.left - touchSlopPx && x <= hr.right + touchSlopPx &&
+                            y >= hr.top - touchSlopPx && y <= hr.bottom + touchSlopPx
                         ) oldIdx else findKeyAt(x, y)
                     } else {
                         findKeyAt(x, y)
                     }
 
-                    if (newIdx != oldIdx) {
+                    // Never delete pid on a gap — keep oldIdx latched! Always sync popup to active key.
+                    if (newIdx >= 0 && newIdx != oldIdx) {
                         if (pid == repeatPointerId) stopRepeat()
-                        if (newIdx >= 0) pointerKeys.put(pid, newIdx) else pointerKeys.delete(pid)
+                        pointerKeys.put(pid, newIdx)
+                        val newKey = keys[newIdx]
+                        if (shouldShowPopup(newKey)) showKeyPopup(newKey) else schedulePopupHide()
                         dirty = true
                     }
                 }

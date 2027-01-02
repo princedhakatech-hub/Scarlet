@@ -280,7 +280,7 @@ class LockScreenView(
 
     fun applyTheme() {
         setBackgroundColor(ScarletPalette.BLACK)
-        centerScroll.setBackgroundColor(ScarletPalette.BLACK)
+        centerScroll.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         statusLeft.setTextColor(ScarletPalette.SCARLET_BRIGHT)
         statusRight.setTextColor(ScarletPalette.TEXT_DIM)
         imeView.refreshTheme()
