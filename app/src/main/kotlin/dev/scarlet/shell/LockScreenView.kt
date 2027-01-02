@@ -259,6 +259,33 @@ class LockScreenView(
         renderChallenge()
     }
 
+    fun handleHardwareText(text: String) {
+        if (text == " " && !targetString.contains(' ')) return
+        if (typedBuffer.length >= targetString.length) {
+            triggerErrorShake()
+            return
+        }
+        val prevError = lastHasError
+        typedBuffer.append(text)
+        renderChallenge()
+        if (!prevError && lastHasError) triggerErrorShake()
+        checkUnlock()
+    }
+
+    fun handleHardwareBackspace() {
+        if (typedBuffer.isNotEmpty()) {
+            typedBuffer.deleteCharAt(typedBuffer.length - 1)
+            renderChallenge()
+        }
+    }
+
+    fun handleHardwareEnter() = checkUnlock(explicitSubmit = true)
+
+    fun handleHardwareEscape() {
+        typedBuffer.clear()
+        renderChallenge()
+    }
+
     fun setPrismBgEnabled(enabled: Boolean) {
         prismBgView.visibility = if (enabled) View.VISIBLE else View.GONE
     }

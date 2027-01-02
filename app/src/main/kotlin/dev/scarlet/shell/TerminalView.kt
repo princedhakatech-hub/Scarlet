@@ -165,7 +165,7 @@ class TerminalView(
         "sysinfo", "si", "lock", "locklen ", "relock ",
         "clear", "cls", "help", "commands", "cmds", "man ", "cmd", "cmd ls", "cmd cats", "cmd cat ", "cmd add ", "cmd rm ", "cmd run ",
         "cmd seed comm", "cmd seed fin", "cmd seed nav", "cmd seed dev", "cmd seed edu", "cmd seed work", "cmd seed util", "cmd seed all", "cmd --help",
-        "tx ", "tx status", "tx setup",
+        "tx ", "tx -i ", "tx status", "tx setup", "copy", "copy last", "copy cmd", "sh status", "sh setup",
         "vol ", "vol up", "vol down", "mute", "unmute", "play", "pause", "next", "prev",
         "alarm ", "remind ",
         "usage", "usage list", "usage setup",
@@ -1135,6 +1135,94 @@ class TerminalView(
         }
         trimLines()
         renderScrollback(forceScrollBottom = shouldScroll)
+    }
+
+    fun handleHardwareEnter() {
+        val cmd = currentInput.toString()
+        currentInput.clear()
+        cursorIndex = 0
+        clearPreviewImmediate()
+        onSubmitCommand(cmd)
+        renderPrompt()
+        scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    fun handleHardwareBackspace() {
+        if (cursorIndex > 0) {
+            currentInput.deleteCharAt(cursorIndex - 1)
+            cursorIndex--
+            renderPrompt()
+            schedulePreview()
+        }
+    }
+
+    fun handleHardwareText(text: String) {
+        if (text.isEmpty()) return
+        currentInput.insert(cursorIndex, text)
+        cursorIndex += text.length
+        renderPrompt()
+        schedulePreview()
+        scrollToBottomIfAway()
+    }
+
+    fun handleHardwareSpecial(code: String) {
+        when (code) {
+            "LEFT" -> if (cursorIndex > 0) { cursorIndex--; renderPrompt() }
+            "RIGHT" -> if (cursorIndex < currentInput.length) { cursorIndex++; renderPrompt() }
+            "UP" -> onHistoryUp()?.let {
+                currentInput.clear(); currentInput.append(it)
+                cursorIndex = currentInput.length
+                renderPrompt(); schedulePreview()
+            }
+            "DOWN" -> {
+                val next = onHistoryDown()
+                currentInput.clear()
+                if (next != null) currentInput.append(next)
+                cursorIndex = currentInput.length
+                renderPrompt(); schedulePreview()
+            }
+            "ESC", "CTRL+c" -> {
+                currentInput.clear(); cursorIndex = 0
+                onResetInteraction(); clearPreviewImmediate(); renderPrompt()
+            }
+            "CTRL+l" -> { onResetInteraction(); clearLog() }
+            "CTRL+t" -> onSessionShortcut("new")
+            "CTRL+w" -> onSessionShortcut("close")
+            "CTRL+n" -> onSessionShortcut("next")
+            "CTRL+d" -> onOpenDrawer()
+            "TAB" -> handleTabComplete()
+        }
+    }
+
+    /** Returns safe copyable text from scrollback (NEVER returns non-persistent sensitive lines!). */
+    fun getCopyableOutput(mode: String): Pair<String, String>? {
+        val m = mode.trim().lowercase(java.util.Locale.ROOT)
+        if (m == "cmd") {
+            val lastCmd = lines.lastOrNull { it.isCmd && it.persist && it.text.isNotBlank() } ?: return null
+            return lastCmd.text to "last command"
+        }
+        val n = m.toIntOrNull()
+        if (n != null && n >= 1) {
+            val outputs = lines.filter { !it.isCmd && it.persist && it.text.isNotBlank() }
+            val idx = outputs.size - n
+            if (idx !in outputs.indices) return null
+            return outputs[idx].text to "output line #$n from bottom"
+        }
+        // Default: "last" contiguous non-sensitive output block
+        var end = lines.lastIndex
+        while (end >= 0 && (lines[end].isCmd || !lines[end].persist || lines[end].text.isBlank())) {
+            // Stop before walking past a sensitive block so `copy` never grabs an older secret's neighbor!
+            if (!lines[end].isCmd && !lines[end].persist) return null
+            end--
+        }
+        if (end < 0) return null
+        var start = end
+        while (start > 0 && !lines[start - 1].isCmd && lines[start - 1].persist) {
+            start--
+        }
+        val block = lines.subList(start, end + 1).joinToString("\n") { it.text }.trim()
+        if (block.isEmpty()) return null
+        return block to "last output block"
     }
 
     fun clearLog() {

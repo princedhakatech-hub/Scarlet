@@ -362,7 +362,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.33"
+        }.getOrNull() ?: "0.0.34"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -601,6 +601,13 @@ class MainActivity : Activity() {
         actions.resetNetSpeedBaseline()
         actions.refreshApps()
         terminalView.invalidateCompletionsCache()
+        ScarletTermuxResultReceiver.setResultListener { msg ->
+            runOnUiThread {
+                if (!destroyedFlag && !isLockVisible()) {
+                    terminalView.appendOutput(msg)
+                }
+            }
+        }
         maybeAutoRelockByTimeout()
         checkExpiredTempUnlocks()
         ScarletTempReturnReceiver.cancelNotification(this)
@@ -638,6 +645,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         destroyedFlag = true
         ScarletUpdater.statusListener = null
+        ScarletTermuxResultReceiver.setResultListener(null)
         unregisterClipListener()
         terminalView.imeView.dismissPopupImmediate()
         lockView.dismissPopup()
@@ -653,13 +661,65 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    /** Termux-style hardware Volume Down = one-shot CTRL (yields to media volume when playing audio!). */
+    /** Hardware keyboard + Termux-style Volume Down = one-shot CTRL (strictly lock-isolated!). */
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (!isLockVisible() && prefs.volCtrlEnabled && keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            if (am?.isMusicActive != true && terminalView.visibility == View.VISIBLE) {
-                terminalView.imeView.armCtrlOneShot()
-                return true
+        val ev = event
+        // 1. Locked state: accept ONLY safe typing chars, BACKSPACE, ENTER, ESC (ZERO paste/shortcuts!)
+        if (isLockVisible()) {
+            if (ev != null && !ev.isCtrlPressed && !ev.isAltPressed) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { lockView.handleHardwareEnter(); return true }
+                    KeyEvent.KEYCODE_DEL -> { lockView.handleHardwareBackspace(); return true }
+                    KeyEvent.KEYCODE_ESCAPE -> { lockView.handleHardwareEscape(); return true }
+                    else -> {
+                        val uni = ev.unicodeChar
+                        if (uni >= 0x20 && uni != 0x7F) {
+                            lockView.handleHardwareText(String(Character.toChars(uni)))
+                            return true
+                        }
+                    }
+                }
+            }
+            return super.onKeyDown(keyCode, event)
+        }
+
+        // 2. Unlocked terminal hardware shortcuts & typing
+        if (terminalView.visibility == View.VISIBLE && !hasOpenOverlay()) {
+            if (prefs.volCtrlEnabled && keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                if (am?.isMusicActive != true) {
+                    terminalView.imeView.armCtrlOneShot()
+                    return true
+                }
+            }
+            if (ev != null && ev.isCtrlPressed) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_C -> { terminalView.handleHardwareSpecial("CTRL+c"); return true }
+                    KeyEvent.KEYCODE_L -> { terminalView.handleHardwareSpecial("CTRL+l"); return true }
+                    KeyEvent.KEYCODE_T -> { terminalView.handleHardwareSpecial("CTRL+t"); return true }
+                    KeyEvent.KEYCODE_W -> { terminalView.handleHardwareSpecial("CTRL+w"); return true }
+                    KeyEvent.KEYCODE_N -> { terminalView.handleHardwareSpecial("CTRL+n"); return true }
+                    KeyEvent.KEYCODE_D -> { terminalView.handleHardwareSpecial("CTRL+d"); return true }
+                }
+            }
+            when (keyCode) {
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { terminalView.handleHardwareEnter(); return true }
+                KeyEvent.KEYCODE_DEL -> { terminalView.handleHardwareBackspace(); return true }
+                KeyEvent.KEYCODE_TAB -> { terminalView.handleHardwareSpecial("TAB"); return true }
+                KeyEvent.KEYCODE_ESCAPE -> { terminalView.handleHardwareSpecial("ESC"); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { terminalView.handleHardwareSpecial("LEFT"); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { terminalView.handleHardwareSpecial("RIGHT"); return true }
+                KeyEvent.KEYCODE_DPAD_UP -> { terminalView.handleHardwareSpecial("UP"); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { terminalView.handleHardwareSpecial("DOWN"); return true }
+                else -> {
+                    if (ev != null && !ev.isCtrlPressed && !ev.isAltPressed) {
+                        val uni = ev.unicodeChar
+                        if (uni >= 0x20 && uni != 0x7F) {
+                            terminalView.handleHardwareText(String(Character.toChars(uni)))
+                            return true
+                        }
+                    }
+                }
             }
         }
         return super.onKeyDown(keyCode, event)
@@ -1114,6 +1174,29 @@ class MainActivity : Activity() {
             historyCursor = history.size
         }
 
+        if (trimmed.equals("copy", ignoreCase = true) || lowCmd.startsWith("copy ")) {
+            val arg = if (trimmed.contains(' ')) trimmed.substringAfter(' ').trim() else "last"
+            val result = terminalView.getCopyableOutput(arg)
+            if (result == null) {
+                terminalView.appendDiagnostic(
+                    ScarletDiagnostics.format(
+                        ScarletDiagnostics.diagnoseStaleIndex(trimmed, arg, "stats | df | = 2+2")
+                    )
+                )
+            } else {
+                val (textToCopy, desc) = result
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                if (cm != null) {
+                    val clip = android.content.ClipData.newPlainText("Scarlet", textToCopy)
+                    cm.setPrimaryClip(clip)
+                    val preview = textToCopy.replace('\n', ' ').take(36)
+                    terminalView.appendOutput("[ok] copied $desc (${textToCopy.length}B): $preview")
+                } else {
+                    terminalView.appendOutput("[err] clipboard unavailable")
+                }
+            }
+            return
+        }
         if (trimmed.equals("msgs", ignoreCase = true) || trimmed.equals("msg", ignoreCase = true)) {
             handleNotifCommand("__msgs__")
             return
@@ -1368,15 +1451,19 @@ class MainActivity : Activity() {
                 val parts = panelArg.split(Regex("\\s+"), limit = 2)
                 val target = parts[0]
                 val desiredState = parts.getOrNull(1)
-                if (desiredState in setOf("on", "off") && target in setOf("wifi", "data")) {
+                if (desiredState in setOf("on", "off") && target in setOf("wifi", "data", "bt", "hotspot")) {
                     val enable = desiredState == "on"
-                    val svcCmd = if (target == "wifi") "svc wifi ${if (enable) "enable" else "disable"}"
-                    else "svc data ${if (enable) "enable" else "disable"}"
+                    val svcCmd = when (target) {
+                        "wifi" -> "svc wifi ${if (enable) "enable" else "disable"}"
+                        "data" -> "svc data ${if (enable) "enable" else "disable"}"
+                        "bt" -> "svc bluetooth ${if (enable) "enable" else "disable"}"
+                        else -> "cmd wifi set-wifi-enabled ${if (enable) "enabled" else "disabled"}"
+                    }
                     val appCtx = applicationContext
                     if (ScarletShizuku.isInstalled(this)) {
                         terminalView.appendOutput("toggling $target ${desiredState!!.uppercase(Locale.ROOT)} via Shizuku...")
                         Thread {
-                            val out = ScarletShizuku.run(appCtx, svcCmd)
+                            val out = ScarletShizuku.run(appCtx, svcCmd, actions)
                             runOnUiThread {
                                 if (destroyedFlag) return@runOnUiThread
                                 if (out.startsWith("[ok]")) {
@@ -1551,9 +1638,10 @@ class MainActivity : Activity() {
             ScarletNative.ACTION_SHIZUKU -> {
                 val cmdStr = res.message
                 val appCtx = applicationContext
-                terminalView.appendOutput("running sh: $cmdStr")
+                val isMeta = cmdStr.trim().lowercase(Locale.ROOT) in setOf("status", "setup")
+                if (!isMeta) terminalView.appendOutput("running sh: $cmdStr")
                 Thread {
-                    val out = ScarletShizuku.run(appCtx, cmdStr)
+                    val out = ScarletShizuku.run(appCtx, cmdStr, actions)
                     runOnUiThread { if (!destroyedFlag) terminalView.appendOutput(out) }
                 }.start()
             }
@@ -1642,7 +1730,7 @@ class MainActivity : Activity() {
         out.addAll(prefs.getAliases().keys)
         out.addAll(prefs.getMacros().keys)
         out.addAll(recipes.allIds())
-        out.addAll(listOf("msgs", "msg", "wifi", "bt", "data", "hotspot", "airplane", "location", "dnd", "display", "sound"))
+        out.addAll(listOf("msgs", "msg", "copy", "wifi", "bt", "data", "hotspot", "airplane", "location", "dnd", "display", "sound"))
         return out
     }
 
@@ -2377,7 +2465,7 @@ class MainActivity : Activity() {
                 val appCtx = applicationContext
                 terminalView.appendOutput("running sh: $shCmd")
                 Thread {
-                    val out = ScarletShizuku.run(appCtx, shCmd)
+                    val out = ScarletShizuku.run(appCtx, shCmd, actions)
                     runOnUiThread { if (!destroyedFlag) terminalView.appendOutput(out) }
                 }.start()
             }
@@ -2912,13 +3000,18 @@ class MainActivity : Activity() {
             trimmed.isEmpty() || lower == "status" -> {
                 val installed = actions.isTermuxInstalled()
                 terminalView.appendOutput(
-                    if (installed) "[ok] Termux installed — run `tx <cmd>` (or `tx setup` for permission steps)"
+                    if (installed) "[ok] Termux installed — `tx <cmd>` (bg stdout/exit) | `tx -i <cmd>` (fg) | `tx setup`"
                     else "[warn] Termux not installed — run `tx setup`"
                 )
             }
             lower == "setup" -> terminalView.appendOutput(actions.termuxSetupGuide())
+            lower.startsWith("-i ") || lower.startsWith("--fg ") -> {
+                val inner = trimmed.substringAfter(' ').trim()
+                val (_, msg) = actions.runTermuxCommand(inner, background = false)
+                terminalView.appendOutput(msg)
+            }
             else -> {
-                val (_, msg) = actions.runTermuxCommand(trimmed)
+                val (_, msg) = actions.runTermuxCommand(trimmed, background = true)
                 terminalView.appendOutput(msg)
             }
         }

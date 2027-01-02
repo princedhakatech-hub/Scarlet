@@ -341,9 +341,9 @@ object ScarletCommandCatalog {
             categoryId = 7, keywords = listOf("editor", "write", "scratch", "txt"), actionCodes = listOf(25)
         ),
         CommandEntry(
-            name = "sh", args = "<cmd>", aliases = emptyList(), badge = Badge.SETUP,
-            summary = "Run an ADB-level shell command via optional Shizuku / rish setup.",
-            example = "sh pm list packages -3", example2 = "sh dumpsys battery",
+            name = "sh", args = "<cmd|status|setup>", aliases = emptyList(), badge = Badge.SETUP,
+            summary = "Run ADB-level commands via Shizuku / `rish` (auto Termux W^X relay fallback).",
+            example = "sh status", example2 = "sh id",
             categoryId = 7, keywords = listOf("shizuku", "adb", "shell", "rish"), actionCodes = listOf(43)
         ),
         CommandEntry(
@@ -353,10 +353,16 @@ object ScarletCommandCatalog {
             categoryId = 7, keywords = listOf("recipe", "recipes", "comm", "fin", "nav", "dev", "edu", "work", "util"), actionCodes = listOf(52)
         ),
         CommandEntry(
-            name = "tx", args = "[status|setup|<cmd>]", aliases = emptyList(), badge = Badge.SETUP,
-            summary = "Bridge Linux commands directly into Termux via official RUN_COMMAND.",
-            example = "tx status", example2 = "tx ls -la",
+            name = "tx", args = "[-i] [status|setup|<cmd>]", aliases = emptyList(), badge = Badge.SETUP,
+            summary = "Two-way Termux bridge: prints stdout/stderr/exit back (`-i` opens interactive FG).",
+            example = "tx uname -a", example2 = "tx -i python",
             categoryId = 7, keywords = listOf("termux", "bash", "linux", "pkg", "python"), actionCodes = listOf(53)
+        ),
+        CommandEntry(
+            name = "copy", args = "[last|cmd|<n>]", aliases = emptyList(), badge = Badge.INSTANT,
+            summary = "Copy last output block, last command, or line N from bottom (skips sensitive output).",
+            example = "copy", example2 = "copy cmd",
+            categoryId = 7, keywords = listOf("clipboard", "yank", "cp", "output"), actionCodes = emptyList()
         ),
         CommandEntry(
             name = "net", args = "[ip|dns <host>|ping <host> [n]]", aliases = listOf("ip", "dns", "ping"), badge = Badge.INSTANT,

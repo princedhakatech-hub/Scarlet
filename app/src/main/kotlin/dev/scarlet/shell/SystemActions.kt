@@ -204,28 +204,42 @@ class SystemActions(private val context: Context) {
         appendLine("  1. In Termux, enable external apps:")
         appendLine("     mkdir -p ~/.termux && echo 'allow-external-apps = true' >> ~/.termux/termux.properties")
         appendLine("     termux-reload-settings")
-        append("  2. Android App Info -> Scarlet -> Permissions -> Additional -> allow 'Run commands in Termux'")
+        appendLine("  2. Android App Info -> Scarlet -> Permissions -> Additional -> allow 'Run commands in Termux'")
+        append("  usage: tx <cmd> (background stdout/exit) | tx -i <cmd> (foreground Termux)")
     }
 
-    fun runTermuxCommand(cmd: String): Pair<Boolean, String> {
+    fun runTermuxCommand(cmd: String, background: Boolean = true): Pair<Boolean, String> {
         if (!isTermuxInstalled()) {
             return false to "[err] Termux ($TERMUX_PKG) not installed — run `tx setup`"
         }
         val clean = cmd.trim()
-        if (clean.isEmpty()) return false to "[err] usage: tx <linux command>"
+        if (clean.isEmpty()) return false to "[err] usage: tx [-i] <linux command>"
         return try {
             val intent = Intent(TERMUX_RUN_ACTION).apply {
                 setClassName(TERMUX_PKG, "com.termux.app.RunCommandService")
                 putExtra("com.termux.RUN_COMMAND_PATH", TERMUX_BASH_PATH)
                 putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", clean))
-                putExtra("com.termux.RUN_COMMAND_BACKGROUND", false)
+                putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
+                if (background) {
+                    val resIntent = Intent(context, ScarletTermuxResultReceiver::class.java).apply {
+                        action = ScarletTermuxResultReceiver.ACTION_TERMUX_RESULT
+                    }
+                    val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE
+                    } else {
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                    }
+                    val pi = android.app.PendingIntent.getBroadcast(context, 701, resIntent, piFlags)
+                    putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pi)
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
                 context.startService(intent)
             }
-            true to "sent to Termux: ${clean.take(60)}"
+            val label = if (background) "running in Termux (bg): ${clean.take(56)}" else "opened in Termux (fg): ${clean.take(56)}"
+            true to label
         } catch (se: SecurityException) {
             false to "[err] Termux RUN_COMMAND denied — run `tx setup`"
         } catch (t: Throwable) {

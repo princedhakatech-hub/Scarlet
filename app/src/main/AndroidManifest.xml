@@ -105,6 +105,14 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".ScarletTermuxResultReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="dev.scarlet.shell.ACTION_TERMUX_RESULT" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".ScarletShellTileService"
             android:label="Scarlet Shell"

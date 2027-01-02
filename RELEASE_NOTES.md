@@ -1,7 +1,6 @@
-# SCARLET v0.0.33 — 2-Pass Diagnostic Audit Fixes
+# SCARLET v0.0.34 — The 4 Mobile Essentials
 
-- **Fixed Bare-Domain Bug (`E105` vs `E202`):** `diagnoseMissingRecipe()` now checks `BARE_URL_REGEX` FIRST (incl. `example.com`, `github.com/user/repo`, `youtube.com/shorts`, `localhost:8080`, `.xyz`/`.uk`/`.gg`/`.tv` — safely excluding recipe packs `.go`/`.tg`/`.pay`/`.mesh`/`.sh`/`.docs`/`.incog`).
-- **Fixed `msgs` Silent-No-Echo Bug:** Moved `terminalView.appendCommand(displayCmd)` and `history.add(...)` before the `msgs` early return so `msgs` / `msgs wa|tg|sms|mail` echo and record cleanly in history.
-- **Sliding-Window Caret Alignment (`ScarletDiagnostics.format()`):** Long lines (>36 cols) now slide cleanly with `…` while preserving exact `~~~~` underline alignment and true column numbering.
-- **Added `E102 UnknownSubcommand` (`did you mean:`):** Wired across `cmd` (`cmd lss` → `cmd ls`), `cmd seed`, `kb`, `history`, `clip`, and `files`, plus upgraded `open <missing>`, `locklen`, `= <bad>`, `cmd cat/rm/run/add` to full semantic cards.
-- Only `comm` auto-seeds on first launch; zero new permissions; zero ABI churn.
+- **Two-Way Termux Output Bridge (`ScarletTermuxResultReceiver` + `tx`):** `tx <cmd>` now runs in background (`RUN_COMMAND_BACKGROUND = true`) with `RUN_COMMAND_PENDING_INTENT` and prints real **exit code, stdout, and stderr** straight back inside Scarlet (truncated safely, RAM-only). Use `tx -i <cmd>` / `tx --fg <cmd>` for interactive foreground Termux sessions.
+- **Shizuku / `rish` Upgrade (`ScarletShizuku` + Toggles):** Added `sh status` and `sh setup`, automatic Android 14/15 SELinux W^X fallback relaying `rish -c` through Termux when available, and wired `wifi`/`data`/`bt`/`hotspot on|off` through Shizuku/`rish` with honest fallback to native panels.
+- **Fast Safe Copy (`copy`):** Keeps `setTextIsSelectable(false)` (zero scroll-jump bug!) and adds **`copy` / `copy last` / `copy cmd` / `copy <n>`** — refuses to copy non-persistent sensitive lines (e.g. `pass`).
+- **Full Physical / Bluetooth Hardware Keyboard (`MainActivity.onKeyDown`):** Supports `ENTER`, `DEL`, `TAB`, `ESCAPE`, `DPAD` arrows, `Ctrl+C/L/T/W/N/D`, and Unicode typing, strictly lock-isolated (`LockScreenView` blocks paste & Ctrl shortcuts) while keeping `Volume Down = CTRL`.
