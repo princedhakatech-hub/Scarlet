@@ -1089,6 +1089,11 @@ class TerminalView(
     }
 
     /** Appends semantic colorized lines (re-tinted live across all 5 themes!). */
+    fun appendDiagnostic(richLines: List<RichLine>) {
+        appendRichLines(richLines, persist = false, scrollToTopOfBlock = false)
+    }
+
+    /** Appends semantic colorized lines (re-tinted live across all 5 themes!). */
     fun appendRichLines(
         richLines: List<RichLine>,
         persist: Boolean = false,

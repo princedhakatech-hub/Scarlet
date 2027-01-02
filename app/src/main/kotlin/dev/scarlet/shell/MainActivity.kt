@@ -362,7 +362,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.31"
+        }.getOrNull() ?: "0.0.32"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -1037,7 +1037,11 @@ class MainActivity : Activity() {
             }
             is OpenResult.NotFound -> {
                 clearPendingMatches()
-                terminalView.appendOutput("[err] app not found: ${result.query}")
+                terminalView.appendDiagnostic(
+                    ScarletDiagnostics.format(
+                        ScarletDiagnostics.diagnoseAppNotInstalled(result.query, result.query)
+                    )
+                )
             }
             is OpenResult.Error -> {
                 clearPendingMatches()
@@ -1579,7 +1583,20 @@ class MainActivity : Activity() {
                     handleCommandsGuide("")
                 } else terminalView.appendOutput(res.message)
             }
-            ScarletNative.ACTION_UNKNOWN -> terminalView.appendOutput("[err] ${res.message}")
+            ScarletNative.ACTION_UNKNOWN -> {
+                val msg = res.message
+                if (msg.startsWith("usage:", ignoreCase = true)) {
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(ScarletDiagnostics.diagnoseMissingArg(trimmed, msg))
+                    )
+                } else {
+                    val allCands = buildDiagnosticCandidates()
+                    val diag = ScarletDiagnostics.diagnoseUnknownCommand(trimmed, allCands) { q, c ->
+                        ScarletNative.fuzzyScore(q, c) ?: 0
+                    }
+                    terminalView.appendDiagnostic(ScarletDiagnostics.format(diag))
+                }
+            }
             else -> terminalView.appendOutput("[err] ${res.message}")
         }
 
@@ -1593,6 +1610,19 @@ class MainActivity : Activity() {
         }
         runCatching { startActivityForResult(intent, REQ_IMPORT_BACKUP) }
             .onFailure { terminalView.appendOutput("[err] file picker unavailable") }
+    }
+
+    private fun buildDiagnosticCandidates(): List<String> {
+        val out = mutableListOf<String>()
+        for (e in ScarletCommandCatalog.ENTRIES) {
+            out.add(e.name)
+            out.addAll(e.aliases)
+        }
+        out.addAll(prefs.getAliases().keys)
+        out.addAll(prefs.getMacros().keys)
+        out.addAll(recipes.allIds())
+        out.addAll(listOf("msgs", "msg", "wifi", "bt", "data", "hotspot", "airplane", "location", "dnd", "display", "sound"))
+        return out
     }
 
     private fun handleAliasCommand(fullCmd: String, arg: String) {
@@ -2084,7 +2114,9 @@ class MainActivity : Activity() {
             val argsStr = parts.getOrNull(1).orEmpty()
             val r = recipes.get(id)
             if (r == null) {
-                terminalView.appendOutput("[err] unknown recipe: $id (run `cmd ls`)")
+                terminalView.appendDiagnostic(
+                    ScarletDiagnostics.format(ScarletDiagnostics.diagnoseMissingRecipe(full, id))
+                )
                 return
             }
             runRecipeEntry(r, argsStr, callerDepth)
@@ -2158,11 +2190,15 @@ class MainActivity : Activity() {
                 val type = tokens[2].lowercase(Locale.ROOT)
                 val target = tokens[3]
                 if (!ScarletRecipes.isValidId(id)) {
-                    terminalView.appendOutput("[err] invalid recipe id '$id' (expected cat.name, lowercase)")
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(ScarletDiagnostics.diagnoseInvalidRecipeId("cmd $trimmed", id))
+                    )
                     return
                 }
                 if (type !in ScarletRecipes.VALID_TYPES) {
-                    terminalView.appendOutput("[err] invalid type '$type' (use: uri|share|shortcut|app|macro|sh)")
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(ScarletDiagnostics.diagnoseInvalidRecipeType("cmd $trimmed", type))
+                    )
                     return
                 }
                 var tier = if (type == "macro" || type == "sh") "HEADLESS" else if (type == "app") "APP" else "LINK"
@@ -2263,6 +2299,14 @@ class MainActivity : Activity() {
             }
             "app" -> {
                 val pkg = r.target.trim()
+                if (!actions.isPackageInstalled(pkg)) {
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(
+                            ScarletDiagnostics.diagnoseAppNotInstalled(r.id, pkg, recipeId = r.id, desc = r.desc)
+                        )
+                    )
+                    return
+                }
                 if (actions.isEffectivelyGated(pkg, gatedSet, prefs.autoGateGames, prefs.getTempUnlocks())) {
                     promptGate(PendingGate.LaunchApp(InstalledApp(actions.appLabelForPackage(pkg), pkg)), "UNLOCK TO OPEN: ${actions.appLabelForPackage(pkg).lowercase(Locale.ROOT)}")
                     return
