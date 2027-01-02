@@ -45,7 +45,8 @@ class TerminalView(
     private val onTapUpdate: () -> Unit = {},
     private val onTapUpdateLog: () -> Unit = {},
     private val onTapPostUpdateLog: () -> Unit = {},
-    private val onDismissPostUpdate: () -> Unit = {}
+    private val onDismissPostUpdate: () -> Unit = {},
+    private val onTapHud: () -> Unit = {}
 ) : LinearLayout(context) {
 
     enum class SpanRole {
@@ -170,7 +171,7 @@ class TerminalView(
         "config", "tab new", "tab next", "tab prev", "tab close", "tab clear", "tab clear ", "tab list",
         "theme blood", "theme crimson", "theme ember", "theme sunlight", "theme hud",
         "note", "notes", "code ", "hud ", "hud clear", "timer ",
-        "drawer", "preset", "preset list", "preset focus", "preset comm", "preset dev", "preset night", "preset minimal",
+        "drawer", "preset", "preset list", "preset normal", "preset reset", "preset comm", "preset dev", "preset night", "preset minimal",
         "pin", "pin list", "pin add ", "pin rm ", "pin clear", "setup", "stats", "diag",
         "sysinfo", "si", "lock", "locklen ", "relock ",
         "clear", "cls", "help", "commands", "cmds", "man ", "cmd", "cmd ls", "cmd cats", "cmd cat ", "cmd add ", "cmd rm ", "cmd run ",
@@ -277,7 +278,9 @@ class TerminalView(
             setPadding(dp(16f), dp(5f), dp(16f), dp(5f))
             setTextColor(ScarletPalette.AMBER_WARN)
             setBackgroundColor(ScarletPalette.KEY_BG)
+            contentDescription = "Tap to clear pinned HUD"
             visibility = View.GONE
+            setOnClickListener { onTapHud() }
         }
         addView(hudBanner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
@@ -1187,7 +1190,10 @@ class TerminalView(
 
     fun setZenMode(enabled: Boolean) {
         zenMode = enabled
-        scrollView.visibility = if (enabled) View.INVISIBLE else View.VISIBLE
+        // NEVER hide scrollView — active prompt & cursor live inside it!
+        // Zen mode only trims older scrollback history inside renderScrollback().
+        scrollView.visibility = View.VISIBLE
+        renderScrollback(forceScrollBottom = true)
     }
 
     fun setPrismBgEnabled(enabled: Boolean) {
@@ -1412,7 +1418,15 @@ class TerminalView(
         val promptLabel = formatPromptLabel()
         val sb = SpannableStringBuilder()
         var seenAnyLine = false
-        for (entry in lines) {
+        val visibleLines = if (zenMode && lines.size > 4) {
+            val zStart = sb.length
+            sb.append("[zen: older history hidden]\n")
+            sb.setSpan(ForegroundColorSpan(ScarletPalette.TEXT_DIM), zStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            lines.takeLast(4)
+        } else {
+            lines
+        }
+        for (entry in visibleLines) {
             if (entry.isCmd) {
                 if (seenAnyLine) sb.append('\n')
                 val pStart = sb.length

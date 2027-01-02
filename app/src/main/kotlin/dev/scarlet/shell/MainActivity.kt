@@ -102,6 +102,7 @@ class MainActivity : Activity() {
     private var availableUpdateTag: String? = null
     private var availableUpdateHtmlUrl: String? = null
     private var postUpdateHideTask: Runnable? = null
+    private var postUpdateExpiresAtMs: Long = 0L
     private var lastSpeedLabel: String = "↓0B/s"
     private var pendingInstallAfterPerm = false
     private var backCallback: OnBackInvokedCallback? = null
@@ -258,14 +259,28 @@ class MainActivity : Activity() {
                 openReleaseChangelog(targetTag = availableUpdateTag, candidateUrl = availableUpdateHtmlUrl)
             },
             onTapPostUpdateLog = {
+                postUpdateExpiresAtMs = 0L
+                postUpdateHideTask?.let { handler.removeCallbacks(it) }
+                postUpdateHideTask = null
+                terminalView.showPostUpdateBanner(null)
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.38"
+                }.getOrNull() ?: "0.0.39"
                 openReleaseChangelog(targetTag = "v$curVer")
             },
             onDismissPostUpdate = {
+                postUpdateExpiresAtMs = 0L
                 postUpdateHideTask?.let { handler.removeCallbacks(it) }
                 postUpdateHideTask = null
+            },
+            onTapHud = {
+                if (prefs.pinnedHudText.isNotBlank()) {
+                    prefs.pinnedHudText = ""
+                    refreshHudBanner()
+                    terminalView.appendOutput("[ok] cleared pinned HUD")
+                } else {
+                    terminalView.appendOutput("tip: active timer/temp unlock clears automatically (or `hud clear`)")
+                }
             }
         )
 
@@ -395,7 +410,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.38"
+        }.getOrNull() ?: "0.0.39"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -672,6 +687,7 @@ class MainActivity : Activity() {
         }
         refreshTelemetry()
         refreshHudBanner()
+        syncPostUpdateBannerDeadline()
         handler.post(blinkTask)
         handler.post(telemetryTask)
         if (prefs.timerEndEpochMs > System.currentTimeMillis()) handler.post(hudTicker)
@@ -937,15 +953,18 @@ class MainActivity : Activity() {
         val id = rawId.trim().lowercase(Locale.ROOT)
         // Security invariant: presets NEVER weaken gates, lock length, or relock policy!
         val desc = when (id) {
-            "focus" -> {
+            "normal", "reset" -> {
                 prefs.themeId = "blood"
-                prefs.zenMode = true
-                prefs.prismBgEnabled = false
-                prefs.cmdTimestamps = false
-                prefs.pinnedHudText = "DEEP FOCUS"
-                prefs.kbSound = "soft"
-                prefs.autoGateGames = true
-                "blood · zen · DEEP FOCUS · soft · games gated"
+                prefs.fontScale = "md"
+                prefs.keyboardMode = "shell"
+                prefs.zenMode = false
+                prefs.pinnedHudText = ""
+                prefs.cmdTimestamps = true
+                prefs.prismBgEnabled = true
+                prefs.previewBarEnabled = true
+                prefs.kbPopup = true
+                prefs.kbSound = "blood"
+                "blood · md · SHELL · prism · timestamps · blood sound"
             }
             "comm" -> {
                 prefs.themeId = "crimson"
@@ -959,43 +978,44 @@ class MainActivity : Activity() {
                 prefs.themeId = "hud"
                 prefs.fontScale = "sm"
                 prefs.keyboardMode = "code"
+                prefs.zenMode = false
                 prefs.previewBarEnabled = true
                 prefs.kbSound = "mech"
-                "hud · sm · code kb · preview · mech"
+                "hud · sm · KB: CODE (use `preset normal` for SHELL) · preview · mech"
             }
             "night" -> {
                 prefs.themeId = "ember"
-                prefs.zenMode = true
+                prefs.zenMode = false
                 prefs.prismBgEnabled = false
                 prefs.immersiveStatusBar = true
                 prefs.kbSound = "off"
-                "ember · zen · immersive · silent"
+                "ember · immersive · no prism · silent"
             }
             "minimal" -> {
                 prefs.themeId = "blood"
-                prefs.zenMode = true
+                prefs.zenMode = false
                 prefs.prismBgEnabled = false
                 prefs.cmdTimestamps = false
                 prefs.previewBarEnabled = false
                 prefs.kbPopup = false
                 prefs.kbSound = "off"
-                "blood · zen · no preview/popup · silent"
+                "blood · no preview/popup/prism · silent"
             }
             else -> {
                 terminalView.appendDiagnostic(
                     ScarletDiagnostics.format(
                         ScarletDiagnostics.diagnoseUnknownSubcommand(
-                            "preset $rawId", "preset", rawId, listOf("list", "focus", "comm", "dev", "night", "minimal")
+                            "preset $rawId", "preset", rawId, listOf("list", "normal", "reset", "comm", "dev", "night", "minimal")
                         )
                     )
                 )
                 return
             }
         }
-        prefs.lastPresetId = id
+        prefs.lastPresetId = if (id == "reset") "normal" else id
         applyPreferences()
         refreshHudBanner()
-        terminalView.appendOutput("[ok] preset `$id` applied ($desc)")
+        terminalView.appendOutput("[ok] preset `${if (id == "reset") "normal" else id}` applied ($desc)")
     }
 
     private fun handlePresetCommand(arg: String) {
@@ -1003,13 +1023,13 @@ class MainActivity : Activity() {
         if (clean.isEmpty() || clean == "list") {
             val cur = prefs.lastPresetId.ifEmpty { "(none)" }
             terminalView.appendOutput(
-                "presets (active: $cur — never weakens locks/gates):\n" +
-                    "  focus    blood · zen · DEEP FOCUS · games gated\n" +
+                "presets (active: $cur — never hides prompt or weakens gates):\n" +
+                    "  normal   blood · md · SHELL · prism · timestamps · blood (alias: reset)\n" +
                     "  comm     crimson · prism · timestamps · blood\n" +
-                    "  dev      hud · sm · code kb · preview · mech\n" +
-                    "  night    ember · zen · immersive · silent\n" +
-                    "  minimal  blood · zen · pure text · silent\n" +
-                    "usage: preset <focus|comm|dev|night|minimal>"
+                    "  dev      hud · sm · KB: CODE · preview · mech\n" +
+                    "  night    ember · immersive · no prism · silent\n" +
+                    "  minimal  blood · pure text · no preview/popup · silent\n" +
+                    "usage: preset <normal|comm|dev|night|minimal>"
             )
             return
         }
@@ -3315,19 +3335,41 @@ class MainActivity : Activity() {
 
     private fun showPostUpdateBannerTimed(version: String) {
         postUpdateHideTask?.let { handler.removeCallbacks(it) }
+        postUpdateExpiresAtMs = System.currentTimeMillis() + 15_000L
         terminalView.showPostUpdateBanner(version)
         val task = Runnable {
             postUpdateHideTask = null
+            postUpdateExpiresAtMs = 0L
             if (!destroyedFlag) terminalView.showPostUpdateBanner(null)
         }
         postUpdateHideTask = task
         handler.postDelayed(task, 15_000L)
     }
 
+    private fun syncPostUpdateBannerDeadline() {
+        val deadline = postUpdateExpiresAtMs
+        if (deadline <= 0L) return
+        val rem = deadline - System.currentTimeMillis()
+        postUpdateHideTask?.let { handler.removeCallbacks(it) }
+        if (rem <= 0L) {
+            postUpdateHideTask = null
+            postUpdateExpiresAtMs = 0L
+            terminalView.showPostUpdateBanner(null)
+        } else {
+            val task = Runnable {
+                postUpdateHideTask = null
+                postUpdateExpiresAtMs = 0L
+                if (!destroyedFlag) terminalView.showPostUpdateBanner(null)
+            }
+            postUpdateHideTask = task
+            handler.postDelayed(task, rem)
+        }
+    }
+
     private fun openReleaseChangelog(targetTag: String? = null, candidateUrl: String? = null) {
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.37"
+        }.getOrNull() ?: "0.0.39"
         val url = ScarletUpdater.validateReleaseUrl(candidateUrl, targetTag ?: "v$curVer")
         if (url == null) {
             terminalView.appendOutput("[err] invalid release changelog URL")
@@ -3346,7 +3388,7 @@ class MainActivity : Activity() {
         val cached = ScarletUpdater.cachedReleaseSummary(prefs)
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.37"
+        }.getOrNull() ?: "0.0.39"
         if (cached != null) {
             val (tag, bullets, url) = cached
             terminalView.appendOutput("release notes ($tag):")

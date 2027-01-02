@@ -1,18 +1,14 @@
-# SCARLET v0.0.38 — Slide-Out Drawer Overhaul & Workspace Presets
+# SCARLET v0.0.39 — Live-Device Hotfixes (`zenMode`, Removed `FOCUS`, Stuck Banner & Rescue Migration)
 
-- **Animated, Cutout-Safe Slide-Out Drawer (`ScarletDrawerView.kt`):**
-  - Smooth slide-in/out (`170ms`/`150ms`, respects `ScarletPalette.animationsEnabled`), proportional backdrop fade, and horizontal left-swipe drag-to-close with velocity fling.
-  - `WindowInsets` (`systemBars() | displayCutout()`) clears punch-hole cameras and bottom gesture bars.
-  - Mini v1 Scarlet Prism header (`[×]` close) and sticky inset-safe bottom footer dock: `[GUIDE] · [CONFIG] · [LOG] · [LOCK]`.
-  - Reusable `StateListDrawable` press highlights across rows and chips, dynamically themed on every open.
-- **Tappable Live Telemetry & Conditional Update Card:**
-  - Shows `BAT X%[⚡] · WIFI/DATA (speed) · RAM XG` + active badges (`AP`, `BT+`/`BT`, `HP`, `SIL`/`VIB`); taps straight into `stats`.
-  - Shows `UPDATE vX.Y.Z` with split `[INSTALL] | [LOG]` pills only when an update is waiting.
-- **One-Tap Tighten-Only Workspace Presets (`// PRESETS` & `preset <id>`):**
-  - `FOCUS`, `COMM`, `DEV`, `NIGHT`, and `MINIMAL` (persisted via `last_preset` in backups).
-  - **Security invariant:** Presets NEVER remove gated apps, disable `autoGateGames`, shrink `challengeLength`, or set `relockPolicy = "off"`.
-- **Upgraded Sessions, Pinned Quick Commands & Zero-Leak Status Pills:**
-  - `// SESSIONS (N/5)` with `[+ NEW]`, privacy-redacted last command preview + line count, inline `[CLR]` and `[×]`.
-  - `// PINNED` customizable 2-column grid (max 6, synced in backups via `pinned_drawer_cmds`, CLI `pin [list|add|rm|clear]`).
-  - `// STATUS` live pills (`TEMP`, `GATED` count-only with zero hidden names leaked, `MSGS`, `USAGE`, `TERMUX`, `SHIZUKU`).
-  - `// WORKSPACE` hub: Notes (up to 8 + `[+ NEW]`), `.scar` Scripts (up to 5 + `[RUN]`/`[ALL]`), Recipes (`[LS]`/`[CATS]`, keeping only `comm` auto-seeded), and Files (`[ALL]`/`[DL]`).
+- **Removed `FOCUS` Preset & Added Safe `NORMAL` / `RESET` Preset:**
+  - Completely removed `"focus"` from `ScarletPrefs`, `ScarletBackup`, `ScarletDrawerView`, `MainActivity`, and `ScarletCommandCatalog`.
+  - Added one-tap **`NORMAL`** (`preset normal` / `preset reset`) to restore `blood` theme, `md` font, `SHELL` keyboard, `zenMode = false`, empty HUD, timestamps, prism bg, preview bar, popup, and `blood` sound — without EVER weakening gates, `autoGateGames`, `challengeLength`, or `relockPolicy`.
+  - **Zero presets set `zenMode = true`!** `DEV (KB)` clearly labels its keyboard switch and notes how to return to `SHELL` instantly.
+- **Fixed Blank Screen Trap in `zenMode` (`TerminalView.kt`):**
+  - `setZenMode()` no longer hides `scrollView` (`View.INVISIBLE`). Active prompt, cursor, typed text, and latest 4 output lines stay **100% visible**; zen mode only hides older scrollback history.
+  - Updated `config` subtitle to `"hide old history (keeps prompt visible)"`.
+- **Fixed Stuck Post-Update `UPDATED -> vX.Y.Z [FULL LOG]` Banner (`MainActivity.kt`):**
+  - Added wall-clock `postUpdateExpiresAtMs` deadline so `onResume()` hides the banner immediately if 15s elapsed while paused/asleep, or reschedules the remaining duration cleanly.
+- **One-Time Rescue Migration (`ScarletPrefs` `CURRENT_CONFIG_VERSION = 4`):**
+  - Automatically resets trapped `zenMode = false`, `keyboardMode = "shell"`, clears `"DEEP FOCUS"` pinned HUD and `"focus"` preset on upgrade without touching security gates or lock settings.
+- **Tap-to-Clear Pinned HUD:** Tapping the top `HUD :: ...` bar clears pinned text cleanly (`timer` / `TMP` countdowns stay protected).

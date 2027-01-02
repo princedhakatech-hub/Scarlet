@@ -22,7 +22,7 @@ class ScarletPrefs(context: Context) {
         // Excludes visually ambiguous characters (0/O, 1/l/I)
         const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
         private const val KEY_CONFIG_VERSION = "config_version"
-        private const val CURRENT_CONFIG_VERSION = 3
+        private const val CURRENT_CONFIG_VERSION = 4
 
         val DEFAULT_GATED_PACKAGES: Set<String> = setOf(
             "com.instagram.android",
@@ -70,7 +70,7 @@ class ScarletPrefs(context: Context) {
         private const val KEY_LAST_PRESET = "last_preset"
         private const val KEY_PINNED_DRAWER_CMDS_JSON = "pinned_drawer_cmds_json"
 
-        val VALID_PRESETS: Set<String> = setOf("focus", "comm", "dev", "night", "minimal", "")
+        val VALID_PRESETS: Set<String> = setOf("normal", "comm", "dev", "night", "minimal", "")
         const val MAX_PINNED_DRAWER_CMDS = 6
         const val MAX_PINNED_CMD_LEN = 48
         val DEFAULT_PINNED_DRAWER_CMDS: List<String> = listOf(
@@ -123,7 +123,21 @@ class ScarletPrefs(context: Context) {
             if (!prefs.contains(KEY_GATED_PACKAGES_JSON)) {
                 saveGatedPackages(DEFAULT_GATED_PACKAGES)
             }
-            prefs.edit().putInt(KEY_CONFIG_VERSION, CURRENT_CONFIG_VERSION).apply()
+        }
+        if (ver < 4) {
+            // v0.0.39 rescue migration: exit blank zenMode / DEEP FOCUS / focus preset / code kb traps
+            // (NEVER touches gated_packages, autoGateGames, challengeLength, or relockPolicy!)
+            val ed = prefs.edit()
+            ed.putBoolean(KEY_ZEN_MODE, false)
+            ed.putString(KEY_KB_MODE, "shell")
+            if (safeString(KEY_PINNED_HUD, "") == "DEEP FOCUS") {
+                ed.putString(KEY_PINNED_HUD, "")
+            }
+            if (safeString(KEY_LAST_PRESET, "").trim().lowercase() == "focus") {
+                ed.putString(KEY_LAST_PRESET, "")
+            }
+            ed.putInt(KEY_CONFIG_VERSION, CURRENT_CONFIG_VERSION)
+            ed.apply()
         }
     }
 

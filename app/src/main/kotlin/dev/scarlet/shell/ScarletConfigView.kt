@@ -207,7 +207,7 @@ class ScarletConfigView(
             onSettingsChanged()
             rebuild()
         }
-        addBoolRow("zen mode", "hide scrollback for pure focus", prefs.zenMode) {
+        addBoolRow("zen mode", "hide old history (keeps prompt visible)", prefs.zenMode) {
             prefs.zenMode = !prefs.zenMode
             onSettingsChanged()
             rebuild()

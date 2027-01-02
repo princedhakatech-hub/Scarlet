@@ -439,10 +439,10 @@ object ScarletCommandCatalog {
             categoryId = 8, keywords = listOf("sidebar", "menu", "swipe"), actionCodes = listOf(30)
         ),
         CommandEntry(
-            name = "preset", args = "[list|focus|comm|dev|night|minimal]", aliases = emptyList(), badge = Badge.INSTANT,
-            summary = "Apply a one-tap workspace preset (never weakens locks or gates).",
-            example = "preset focus", example2 = "preset dev",
-            categoryId = 8, keywords = listOf("mode", "workspace", "focus", "night", "minimal"), actionCodes = listOf(24)
+            name = "preset", args = "[list|normal|comm|dev|night|minimal]", aliases = emptyList(), badge = Badge.INSTANT,
+            summary = "Apply a safe workspace preset (never hides prompt or weakens gates).",
+            example = "preset normal", example2 = "preset dev",
+            categoryId = 8, keywords = listOf("mode", "workspace", "normal", "reset", "night", "minimal"), actionCodes = listOf(24)
         ),
         CommandEntry(
             name = "pin", args = "[list|add <cmd>|rm <n|cmd>|clear]", aliases = emptyList(), badge = Badge.INSTANT,

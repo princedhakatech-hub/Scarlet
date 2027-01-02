@@ -471,9 +471,9 @@ class ScarletDrawerView(
             })
         }
 
-        // 3. // PRESETS (tighten-only workspace presets)
+        // 3. // PRESETS (safe, non-blocking, tighten-only workspace presets)
         addSection("// PRESETS")
-        val presetRow1 = listOf("focus" to "FOCUS", "comm" to "COMM", "dev" to "DEV")
+        val presetRow1 = listOf("normal" to "NORMAL", "comm" to "COMM", "dev" to "DEV (KB)")
         val presetRow2 = listOf("night" to "NIGHT", "minimal" to "MINIMAL")
         addPresetChipRow(presetRow1, snap.activePresetId)
         addPresetChipRow(presetRow2, snap.activePresetId)
