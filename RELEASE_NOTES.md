@@ -1,11 +1,12 @@
-# SCARLET v0.0.41 — Restored Prism Background & Real Inline Ghost-Text Autosuggestions
+# SCARLET v0.0.42 — Show ALL Possible Commands in Hints & `help`
 
-- **One-Time Visual Rescue Migration (`ScarletPrefs` `CURRENT_CONFIG_VERSION = 5`):**
-  - Restores **`prism background` (`ON`)**, **`inline suggestions` (`ON`)**, and **`command timestamps` (`ON`)** that were left stuck `[OFF]` by old `v0.0.38` presets (`FOCUS`/`MINIMAL`/`NIGHT`).
-  - Never touches `gated_packages`, `autoGateGames`, `challengeLength`, or `relockPolicy`.
-- **Fish / PowerShell-Style Inline Ghost-Text Autosuggestions (`TerminalView.kt`):**
-  - Shows dim inline suggestion text **strictly AFTER the full-size red `█` cursor** when typing at end of line (keeps cursor 100% full-size!).
-  - Supports `= <expr>` live math (`= 2+2█  → 4`), app verbs (`open wa█tsapp`, `info`, `gate`, `allow`, `allow-temp`), command/recipe prefix completions (`up█date`), and bare-word visible app/command matches (`phone█  → open phonepe`).
-  - **Privacy & security safe:** Zero suggestions on lock screen, zero suggestions for `pass`/`pay`/`reply`, zero gated/hidden app or game names ever leaked.
-  - Press **`TAB`** (or tap the bottom suggestion strip) to accept directly. Fixed `24dp` strip height keeps typing buttery smooth with zero bounce.
-- **Clearer Control Center Label (`ScarletConfigView.kt`):** Renamed `"live preview bar"` to **`"inline suggestions"`** (`"ghost text after cursor + match strip"`).
+- **Scrollable ALL-Matches Hint Strip (`TerminalView.kt`):**
+  - Replaced `.take(4)` truncation with a fixed `24dp` `HorizontalScrollView` strip showing the exact match count + **ALL matching commands/apps** (`hint (14) -> cmd | clip | clear | call | ...`). Zero layout bounce, zero typing lag, full-size red `█` cursor preserved.
+  - `mergedCompletions()` now includes **all command names & aliases from `ScarletCommandCatalog.ENTRIES`** alongside `tabBuiltins` and installed recipes (`comm.*`, etc.), so zero valid commands are ever missing.
+- **Smart `help` / `commands` / `?` / `man` Ghost Hints:**
+  - Typing `help` / `commands` / `?` shows inline ghost text **`  → [1-9 | all | <cmd>]`** right after the big red `█` cursor and lists all category slugs in the scrollable hint strip.
+  - Typing `help <partial>` or `man <partial>` autocompletes against all catalog command names, aliases, category slugs, and installed recipes.
+- **ALL Possible Commands Listed Right Inside `help` (`ScarletCommandCatalog.kt`):**
+  - `help` menu (`buildMenu`) now prints every actual command name inline under each `[1]..[9]` category header (`open · apps · info · cam · dialer`, etc.) plus installed dynamic recipes (`comm.*`).
+  - `help all` / `commands all` (`buildAllCompact`) now appends a **`[cmd] Dynamic Recipes (N)`** section listing every installed recipe (still keeping **only `comm`** auto-seeded on day one).
+- **Includes `v0.0.41`:** v5 visual rescue migration (`prism background`, `inline suggestions`, `command timestamps` back `[ON]`) and Fish/PowerShell inline ghost-text autosuggestions.

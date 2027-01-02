@@ -263,7 +263,7 @@ class MainActivity : Activity() {
                 terminalView.showPostUpdateBanner(null)
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.41"
+                }.getOrNull() ?: "0.0.42"
                 openReleaseChangelog(targetTag = "v$curVer")
             },
             onDismissPostUpdate = {
@@ -312,7 +312,7 @@ class MainActivity : Activity() {
             onOpenChangelog = {
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.41"
+                }.getOrNull() ?: "0.0.42"
                 val tag = availableUpdateTag ?: "v$curVer"
                 val url = if (availableUpdateTag != null) availableUpdateHtmlUrl else null
                 openReleaseChangelog(targetTag = tag, candidateUrl = url)
@@ -387,7 +387,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.41"
+        }.getOrNull() ?: "0.0.42"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -1419,7 +1419,11 @@ class MainActivity : Activity() {
                     return
                 }
                 lowerGuide in setOf("a", "all") -> {
-                    terminalView.appendRichLines(ScarletCommandCatalog.buildAllCompact(), persist = false, scrollToTopOfBlock = true)
+                    terminalView.appendRichLines(
+                        ScarletCommandCatalog.buildAllCompact(recipes.allIds().mapNotNull { recipes.get(it) }),
+                        persist = false,
+                        scrollToTopOfBlock = true
+                    )
                     return
                 }
                 ScarletCommandCatalog.resolveCategoryId(lowerGuide) != null -> {
@@ -2306,13 +2310,18 @@ class MainActivity : Activity() {
         when {
             lower.isEmpty() -> {
                 pendingCmdGuide = true
-                terminalView.appendRichLines(ScarletCommandCatalog.buildMenu(recipes.allIds().size), persist = false, scrollToTopOfBlock = true)
+                val rIds = recipes.allIds()
+                terminalView.appendRichLines(ScarletCommandCatalog.buildMenu(rIds.size, rIds), persist = false, scrollToTopOfBlock = true)
                 terminalView.setContextHint("guide: [1-9] category • [A] all • [0] close")
                 terminalView.setContextActions(listOf("1 APPS" to "1", "2 GATE" to "2", "3 PAY" to "3", "4 MSG" to "4", "ALL" to "a", "CLOSE" to "0"))
             }
             lower == "a" || lower == "all" -> {
                 pendingCmdGuide = false
-                terminalView.appendRichLines(ScarletCommandCatalog.buildAllCompact(), persist = false, scrollToTopOfBlock = true)
+                terminalView.appendRichLines(
+                    ScarletCommandCatalog.buildAllCompact(recipes.allIds().mapNotNull { recipes.get(it) }),
+                    persist = false,
+                    scrollToTopOfBlock = true
+                )
             }
             ScarletCommandCatalog.resolveCategoryId(lower) != null -> {
                 pendingCmdGuide = false
@@ -3166,7 +3175,7 @@ class MainActivity : Activity() {
     private fun openReleaseChangelog(targetTag: String? = null, candidateUrl: String? = null) {
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.41"
+        }.getOrNull() ?: "0.0.42"
         val url = ScarletUpdater.validateReleaseUrl(candidateUrl, targetTag ?: "v$curVer")
         if (url == null) {
             terminalView.appendOutput("[err] invalid release changelog URL")
@@ -3185,7 +3194,7 @@ class MainActivity : Activity() {
         val cached = ScarletUpdater.cachedReleaseSummary(prefs)
         val curVer = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.41"
+        }.getOrNull() ?: "0.0.42"
         if (cached != null) {
             val (tag, bullets, url) = cached
             terminalView.appendOutput("release notes ($tag):")

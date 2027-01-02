@@ -113,6 +113,7 @@ class TerminalView(
     private val welcomeMetaView: TextView
     private val scrollbackView: TextView
     private val promptView: TextView
+    private val previewScroll: android.widget.HorizontalScrollView
     private val previewLine: TextView
     private val hintDivider: View
     private val hintRow: LinearLayout
@@ -507,12 +508,16 @@ class TerminalView(
         consoleHost.addView(scrollView, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(consoleHost, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // Live inline calc / fuzzy app / command preview strip — fixed height prevents per-keypress requestLayout()!
+        // Scrollable live inline calc / fuzzy app / ALL command hint strip — fixed 24dp height prevents layout bounce!
+        previewScroll = android.widget.HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            setBackgroundColor(ScarletPalette.KEY_BG)
+        }
         previewLine = TextView(context).apply {
             typeface = ScarletPalette.MONO
             textSize = 11f
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
             gravity = Gravity.CENTER_VERTICAL
             setTextColor(ScarletPalette.AMBER_WARN)
             setBackgroundColor(ScarletPalette.KEY_BG)
@@ -530,7 +535,8 @@ class TerminalView(
                 }
             }
         }
-        addView(previewLine, LayoutParams(LayoutParams.MATCH_PARENT, dp(24f)))
+        previewScroll.addView(previewLine, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        addView(previewScroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(24f)))
 
         hintDivider = ScarletPalette.dividerLine(context)
         addView(hintDivider, LayoutParams(LayoutParams.MATCH_PARENT, dpMin1(1f)))
@@ -872,6 +878,7 @@ class TerminalView(
         promptView.textSize = 14f * mult
         previewLine.setTextColor(ScarletPalette.AMBER_WARN)
         previewLine.setBackgroundColor(ScarletPalette.KEY_BG)
+        previewScroll.setBackgroundColor(ScarletPalette.KEY_BG)
         welcomeCard.background = ScarletPalette.boxDrawable(
             fill = ScarletPalette.KEY_BG,
             stroke = ScarletPalette.BORDER_DIM,
@@ -914,7 +921,7 @@ class TerminalView(
     private fun mergedCompletions(): List<String> {
         val existing = cachedCompletions
         if (existing != null) return existing
-        val built = (tabBuiltins + onExtraCompletions()).distinct()
+        val built = (tabBuiltins + ScarletCommandCatalog.allCommandTokens() + onExtraCompletions()).distinct()
         cachedCompletions = built
         return built
     }
@@ -976,11 +983,43 @@ class TerminalView(
             else -> null
         }
 
+        val helpVerb = when {
+            rawLower.startsWith("help ") -> "help "
+            rawLower.startsWith("commands ") -> "commands "
+            rawLower.startsWith("cmds ") -> "cmds "
+            rawLower.startsWith("man ") -> "man "
+            else -> null
+        }
+
         var preview: String? = null
         var newGhost = ""
         var newAccept: String? = null
 
         when {
+            lower in setOf("help", "commands", "cmds", "?") -> {
+                val catSlugs = listOf("all") + ScarletCommandCatalog.CATEGORIES.map { it.slug }
+                preview = "help -> ${catSlugs.joinToString(" | ")}"
+                newGhost = "  → [1-9 | all | <cmd>]"
+                newAccept = null
+            }
+            helpVerb != null -> {
+                val q = rawExact.substring(helpVerb.length).trim().lowercase(java.util.Locale.ROOT)
+                val catSlugs = listOf("all") + ScarletCommandCatalog.CATEGORIES.map { it.slug }
+                val pool = (catSlugs + ScarletCommandCatalog.allCommandTokens() + onExtraCompletions()).distinct()
+                val matches = pool.filter { q.isEmpty() || it.lowercase(java.util.Locale.ROOT).startsWith(q) }
+                if (matches.isNotEmpty()) {
+                    val best = matches[0]
+                    preview = "help (${matches.size}) -> ${matches.joinToString(" | ")}"
+                    newAccept = "$helpVerb$best"
+                    newGhost = if (q.isNotEmpty() && best.startsWith(q, ignoreCase = true) && best.length > q.length) {
+                        best.substring(q.length)
+                    } else if (q.isEmpty()) {
+                        best
+                    } else {
+                        "  → $best"
+                    }
+                }
+            }
             raw.startsWith("=") -> {
                 val res = ScarletCalc.evaluate(raw.substring(1))
                 if (res != null) {
@@ -993,7 +1032,7 @@ class TerminalView(
                 val matches = onAppCompletions(arg)
                 if (matches.isNotEmpty()) {
                     val best = matches[0]
-                    preview = "match -> ${matches.take(4).joinToString(" | ")}"
+                    preview = "match (${matches.size}) -> ${matches.joinToString(" | ")}"
                     newAccept = "$appVerb$best"
                     newGhost = if (arg.isNotEmpty() && best.startsWith(arg, ignoreCase = true) && best.length > arg.length) {
                         best.substring(arg.length)
@@ -1009,7 +1048,7 @@ class TerminalView(
                 val bareWord = !lower.contains(' ') && lower.length >= 2
                 if (cmdMatches.isNotEmpty()) {
                     val best = cmdMatches[0]
-                    preview = "hint -> ${cmdMatches.take(4).joinToString(" | ")}"
+                    preview = "hint (${cmdMatches.size}) -> ${cmdMatches.joinToString(" | ")}"
                     newAccept = best
                     newGhost = if (best.startsWith(rawExact, ignoreCase = true) && best.length > rawExact.length) {
                         best.substring(rawExact.length)
@@ -1020,14 +1059,14 @@ class TerminalView(
                     val appMatches = onAppCompletions(raw)
                     if (appMatches.isNotEmpty()) {
                         val bestApp = appMatches[0]
-                        preview = "app -> ${appMatches.take(4).joinToString(" | ")}"
+                        preview = "app (${appMatches.size}) -> ${appMatches.joinToString(" | ")}"
                         newAccept = "open $bestApp"
                         newGhost = "  → open $bestApp"
                     } else {
                         val subMatches = mergedCompletions().filter { it.contains(lower) && it.trim() != lower }
                         if (subMatches.isNotEmpty()) {
                             val bestSub = subMatches[0]
-                            preview = "hint -> ${subMatches.take(4).joinToString(" | ")}"
+                            preview = "hint (${subMatches.size}) -> ${subMatches.joinToString(" | ")}"
                             newAccept = bestSub
                             newGhost = "  → ${bestSub.trim()}"
                         }
@@ -1037,7 +1076,10 @@ class TerminalView(
         }
 
         val nextText = preview.orEmpty()
-        if (previewLine.text.toString() != nextText) previewLine.text = nextText
+        if (previewLine.text.toString() != nextText) {
+            previewLine.text = nextText
+            previewScroll.scrollTo(0, 0)
+        }
         val ghostChanged = ghostText != newGhost || ghostAcceptText != newAccept
         ghostText = newGhost
         ghostAcceptText = newAccept

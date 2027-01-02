@@ -510,18 +510,29 @@ object ScarletCommandCatalog {
         return TerminalView.RichLine(text = list.joinToString("") { it.text }, spans = list)
     }
 
-    fun buildMenu(customRecipeCount: Int = 0): List<TerminalView.RichLine> {
+    /** All distinct command names & aliases for autocomplete/hint parity. */
+    fun allCommandTokens(): List<String> = buildSet {
+        for (e in ENTRIES) {
+            if (e.name != "&&" && e.name != "=") add(e.name.lowercase(Locale.ROOT))
+            for (a in e.aliases) {
+                val clean = a.lowercase(Locale.ROOT).trim()
+                if (clean.isNotEmpty()) add(clean)
+            }
+        }
+    }.sorted()
+
+    fun buildMenu(customRecipeCount: Int = 0, customRecipeIds: List<String> = emptyList()): List<TerminalView.RichLine> {
         val out = mutableListOf<TerminalView.RichLine>()
         out += rline(seg("━━ SCARLET COMMAND GUIDE (9 CATEGORIES) ━━", TerminalView.SpanRole.HEADER, true))
         for (cat in CATEGORIES) {
-            val count = ENTRIES.count { it.categoryId == cat.id }
+            val catEntries = ENTRIES.filter { it.categoryId == cat.id }
             out += rline(
                 seg("  [${cat.id}] ", TerminalView.SpanRole.PICKER, true),
                 seg(cat.title, TerminalView.SpanRole.CMD, true),
-                seg(" ($count)", TerminalView.SpanRole.ALIAS)
+                seg(" (${catEntries.size})", TerminalView.SpanRole.ALIAS)
             )
             out += rline(
-                seg("      ${cat.shortDesc}", TerminalView.SpanRole.EXAMPLE)
+                seg("      ${catEntries.joinToString(" · ") { it.name }}", TerminalView.SpanRole.EXAMPLE)
             )
         }
         out += rline(
@@ -534,9 +545,14 @@ object ScarletCommandCatalog {
         if (customRecipeCount > 0) {
             out += rline(
                 seg("  [cmd] ", TerminalView.SpanRole.PICKER, true),
-                seg("Dynamic recipes".padEnd(25), TerminalView.SpanRole.CMD, true),
-                seg(" $customRecipeCount installed — run `cmd ls` or `<cat.name>`", TerminalView.SpanRole.SUMMARY)
+                seg("Dynamic recipes".padEnd(20), TerminalView.SpanRole.CMD, true),
+                seg(" $customRecipeCount installed — run `cmd ls` or `help all`", TerminalView.SpanRole.SUMMARY)
             )
+            if (customRecipeIds.isNotEmpty()) {
+                out += rline(
+                    seg("        ${customRecipeIds.sorted().joinToString(" · ")}", TerminalView.SpanRole.EXAMPLE)
+                )
+            }
         }
         out += rline(
             seg("colors: ", TerminalView.SpanRole.ALIAS),
@@ -584,7 +600,7 @@ object ScarletCommandCatalog {
         return out
     }
 
-    fun buildAllCompact(): List<TerminalView.RichLine> {
+    fun buildAllCompact(recipes: List<ScarletRecipes.Recipe> = emptyList()): List<TerminalView.RichLine> {
         val out = mutableListOf<TerminalView.RichLine>()
         out += rline(seg("━━ ALL SCARLET COMMANDS (${ENTRIES.size} ENTRIES) ━━", TerminalView.SpanRole.HEADER, true))
         for (cat in CATEGORIES) {
@@ -598,7 +614,23 @@ object ScarletCommandCatalog {
                 out += TerminalView.RichLine(parts.joinToString("") { it.text }, parts)
             }
         }
-        out += rline(seg("tip: man <cmd> for deep card + examples", TerminalView.SpanRole.ALIAS))
+        if (recipes.isNotEmpty()) {
+            out += rline(seg("[cmd] Dynamic Recipes (${recipes.size})", TerminalView.SpanRole.HEADER, true))
+            for (r in recipes.sortedBy { it.id }) {
+                val tierRole = when (r.tier) {
+                    "HEADLESS" -> TerminalView.SpanRole.BADGE_OK
+                    "LINK" -> TerminalView.SpanRole.BADGE_WARN
+                    else -> TerminalView.SpanRole.ALIAS
+                }
+                val parts = listOf(
+                    seg("  ${r.id}", TerminalView.SpanRole.CMD, true),
+                    seg(" [${r.tier}]", tierRole, false),
+                    seg(" — ${r.desc.ifBlank { r.target }}", TerminalView.SpanRole.SUMMARY)
+                )
+                out += TerminalView.RichLine(parts.joinToString("") { it.text }, parts)
+            }
+        }
+        out += rline(seg("tip: man <cmd> for deep card + examples • cmd seed <pack|all> for more recipes", TerminalView.SpanRole.ALIAS))
         return out
     }
 

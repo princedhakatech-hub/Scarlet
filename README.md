@@ -110,7 +110,7 @@ When you mistype a command, Scarlet explains **what went wrong, points right at 
 | Notes, code & scripts | `note main.blood`, `notes`, `script list/new/edit/run/rm` | Built-in editor with `CODE` keyboard row and local runnable scripts. |
 | Two-way Termux bridge | `tx <cmd>`, `tx -i <cmd>` | Runs commands in Termux in the background (returns stdout/stderr/exit code, queues results safely if locked!) or interactively in foreground. |
 | Shizuku / `rish` | `sh <cmd>`, `sh status`, `sh setup` | Runs privileged shell commands without root when Shizuku is installed and granted. |
-| Interactive Command Guide | `commands`, `cmds`, `help`, `?`, `man <cmd>` | Color-coded, 9-category in-shell manual so you don't need a PDF. |
+| Interactive Command Guide | `commands`, `cmds`, `help`, `?`, `man <cmd>` | Color-coded, 9-category in-shell manual listing every command under each category (plus `help all` with installed dynamic recipes & scrollable ALL-match hint strip). |
 
 ### 10. Custom Hacker Keyboard & Physical Keyboard Support
 - **True-case keycaps:** Keys visually flip between lowercase and UPPERCASE with Shift (`LOCK`, `SHELL`, and `CODE` modes).
