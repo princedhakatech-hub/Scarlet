@@ -37,6 +37,10 @@ object ScarletBackup {
         root.put("immersive_status_bar", prefs.immersiveStatusBar)
         root.put("cmd_timestamps", prefs.cmdTimestamps)
         root.put("prism_bg", prefs.prismBgEnabled)
+        root.put("last_preset", prefs.lastPresetId)
+        val pinnedArr = org.json.JSONArray()
+        for (c in prefs.getPinnedDrawerCommands().take(ScarletPrefs.MAX_PINNED_DRAWER_CMDS)) pinnedArr.put(c)
+        root.put("pinned_drawer_cmds", pinnedArr)
         if (recipes != null) root.put("recipes", recipes.exportJsonArray())
 
         val gatedArr = org.json.JSONArray()
@@ -132,6 +136,23 @@ object ScarletBackup {
         if (root.has("immersive_status_bar")) { prefs.immersiveStatusBar = root.optBoolean("immersive_status_bar", true); restoredSettings++ }
         if (root.has("cmd_timestamps")) { prefs.cmdTimestamps = root.optBoolean("cmd_timestamps", true); restoredSettings++ }
         if (root.has("prism_bg")) { prefs.prismBgEnabled = root.optBoolean("prism_bg", true); restoredSettings++ }
+        if (root.has("last_preset")) {
+            val p = root.optString("last_preset", "").trim().lowercase()
+            if (p in ScarletPrefs.VALID_PRESETS) { prefs.lastPresetId = p; restoredSettings++ } else skipped++
+        }
+        root.optJSONArray("pinned_drawer_cmds")?.let { arr ->
+            val cleaned = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val cmd = arr.optString(i, "").trim().replace(Regex("[\\r\\n]+"), " ")
+                if (cleaned.size < ScarletPrefs.MAX_PINNED_DRAWER_CMDS && cmd.isNotEmpty() && cmd.length <= ScarletPrefs.MAX_PINNED_CMD_LEN && cmd !in cleaned) {
+                    cleaned.add(cmd)
+                } else {
+                    skipped++
+                }
+            }
+            prefs.savePinnedDrawerCommands(cleaned)
+            restoredSettings++
+        }
 
         var restoredGates = 0
         root.optJSONArray("gated_packages")?.let { arr ->

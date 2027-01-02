@@ -125,7 +125,7 @@ When you mistype a command, Scarlet explains **what went wrong, points right at 
 - **4-tab Control Center (`config` / `cfg`):** `[UI]`, `[LOCK]`, `[TOOLS]`, `[SYS]` — every protection-weakening toggle is gated behind the unlock string.
 - **Power-user header & live telemetry:** Linux/Termux-style path (`scarlet:~`, `~/s2`, `~/code` — tap to open Drawer) with live battery, steady always-visible network speed (`↓0B/s`..`↑340K/s`), and radio/sound flags (`AP`, `BT`, `BT+`, `DATA`, `HP`, `SIL`, `VIB`).
 - **Scarlet Prism logo & watermark:** Custom obsidian-crimson prism launcher icon, Android 12+ splash icon, and subtle console watermark (toggleable in `config`).
-- **Clickable tabs, timestamps & dashboard:** Up to 5 sessions (`tab new|next|close|list|<1..5>`), optional command timestamps, swipe left-edge for Drawer, and `stats` ASCII dashboard.
+- **Clickable tabs, timestamps, animated drawer & dashboard:** Up to 5 sessions (`tab new|next|close|list|<1..5>`), optional command timestamps, swipe left-edge for the redesigned animated drawer (live telemetry card, 5 tighten-only workspace presets via `preset`, up to 6 customizable pinned commands via `pin`, privacy-safe session previews with `[CLR]`/`[×]`, zero-leak status pills, Notes/Scripts/Recipes/Files hub, and sticky `[GUIDE]/[CONFIG]/[LOG]/[LOCK]` footer), and `stats` ASCII dashboard.
 
 ### 12. Backups, In-App Updates & Full GitHub Changelog
 - **Hardened SAF backups:** `export` saves settings, notes, scripts, recipes, and aliases; `import` is gated behind the unlock string with a strict 2 MB size cap.

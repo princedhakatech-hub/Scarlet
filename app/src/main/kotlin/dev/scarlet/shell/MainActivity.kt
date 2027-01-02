@@ -102,6 +102,7 @@ class MainActivity : Activity() {
     private var availableUpdateTag: String? = null
     private var availableUpdateHtmlUrl: String? = null
     private var postUpdateHideTask: Runnable? = null
+    private var lastSpeedLabel: String = "↓0B/s"
     private var pendingInstallAfterPerm = false
     private var backCallback: OnBackInvokedCallback? = null
 
@@ -259,7 +260,7 @@ class MainActivity : Activity() {
             onTapPostUpdateLog = {
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.37"
+                }.getOrNull() ?: "0.0.38"
                 openReleaseChangelog(targetTag = "v$curVer")
             },
             onDismissPostUpdate = {
@@ -298,7 +299,7 @@ class MainActivity : Activity() {
             onOpenChangelog = {
                 val curVer = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: "0.0.37"
+                }.getOrNull() ?: "0.0.38"
                 val tag = availableUpdateTag ?: "v$curVer"
                 val url = if (availableUpdateTag != null) availableUpdateHtmlUrl else null
                 openReleaseChangelog(targetTag = tag, candidateUrl = url)
@@ -350,17 +351,24 @@ class MainActivity : Activity() {
 
         drawerView = ScarletDrawerView(
             context = this,
-            actions = actions,
-            notes = notes,
             onSelectSession = { idx -> switchToSession(idx) },
             onNewSession = { handleTabCommand("new") },
+            onClearSession = { idx -> clearSessionAt(idx) },
+            onCloseSession = { idx -> closeSessionAt(idx) },
+            onApplyPreset = { id -> applyPreset(id) },
             onOpenNote = { name -> openEditor(name) },
             onOpenConfig = { openConfig() },
             onOpenStats = { openDashboard() },
-            onOpenSetup = { showOnboarding() },
+            onOpenGuide = { handleCommandsGuide("") },
+            onOpenChangelog = { handleUpdateLogCommand() },
+            onInstallUpdate = {
+                if (availableUpdateTag != null) {
+                    startInAppUpdate(checkOnly = false, bypassCache = false, skipConfirm = true)
+                }
+            },
             onLockNow = { engageLock() },
             onRunCommand = { cmd -> executeCommand(cmd) },
-            onDismiss = { drawerView.visibility = View.GONE }
+            onDismiss = {}
         ).apply { visibility = View.GONE }
 
         qrView = ScarletQrOverlayView(
@@ -387,7 +395,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.37"
+        }.getOrNull() ?: "0.0.38"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -791,7 +799,7 @@ class MainActivity : Activity() {
     }
 
     private fun hasOpenOverlay(): Boolean =
-        drawerView.visibility == View.VISIBLE ||
+        drawerView.isDrawerOpen() ||
             configView.visibility == View.VISIBLE ||
             editorView.visibility == View.VISIBLE ||
             onboardingView.visibility == View.VISIBLE ||
@@ -799,7 +807,7 @@ class MainActivity : Activity() {
             qrView.visibility == View.VISIBLE
 
     private fun closeOverlays() {
-        drawerView.visibility = View.GONE
+        drawerView.dismissAnimated()
         configView.visibility = View.GONE
         editorView.visibility = View.GONE
         onboardingView.visibility = View.GONE
@@ -838,8 +846,257 @@ class MainActivity : Activity() {
 
     private fun openDrawer() {
         if (isLockVisible()) return
-        drawerView.populate(sessions.size, activeSessionIdx)
-        drawerView.visibility = View.VISIBLE
+        val now = System.currentTimeMillis()
+        val tempMap = prefs.getTempUnlocks().filterValues { it > now }
+        val nearestRemMs = tempMap.values.minOrNull()?.let { (it - now).coerceAtLeast(0L) } ?: 0L
+        val nearestCountdown = if (nearestRemMs > 0L) {
+            val sec = nearestRemMs / 1000L
+            String.format(Locale.US, "%02d:%02d", sec / 60L, sec % 60L)
+        } else ""
+
+        val sessionItems = sessions.indices.map { i ->
+            val (lineCount, preview) = if (i == activeSessionIdx) {
+                terminalView.sessionSummary()
+            } else {
+                TerminalView.summarizeSessionLines(sessions[i].lines)
+            }
+            DrawerSessionItem(
+                index = i,
+                active = (i == activeSessionIdx),
+                lineCount = lineCount,
+                preview = preview
+            )
+        }
+
+        val allNotes = notes.listNotes()
+        val allScripts = scripts.listScripts()
+        val userPins = prefs.getPinnedDrawerCommands()
+        val pins = if (userPins.isNotEmpty()) userPins else ScarletPrefs.DEFAULT_PINNED_DRAWER_CMDS
+        val verName = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull() ?: "0.0.38"
+
+        val snap = DrawerSnapshot(
+            versionName = verName,
+            batteryPct = actions.batteryPercent(),
+            charging = actions.isCharging(),
+            netLabel = actions.networkLabel(),
+            netSpeed = lastSpeedLabel,
+            freeRamGb = actions.freeRamGb(),
+            audioBadge = actions.audioOutputBadge(),
+            ringerBadge = actions.ringerBadge(),
+            hotspotOn = actions.isHotspotOn(),
+            wiredOn = actions.wiredHeadsetConnected(),
+            availableUpdateTag = availableUpdateTag,
+            activePresetId = prefs.lastPresetId,
+            sessions = sessionItems,
+            pinnedCommands = pins,
+            tempUnlockCount = tempMap.size,
+            nearestTempCountdown = nearestCountdown,
+            gatedCount = actions.countGatedInstalled(prefs.getGatedPackages(), prefs.autoGateGames),
+            notifEnabled = ScarletNotifService.isEnabled(this),
+            usageEnabled = actions.hasUsageAccess(),
+            termuxInstalled = actions.isTermuxInstalled(),
+            shizukuInstalled = ScarletShizuku.isInstalled(this),
+            noteCount = allNotes.size,
+            noteNames = allNotes.take(8),
+            scriptCount = allScripts.size,
+            scriptNames = allScripts.take(5),
+            recipeCount = recipes.allIds().size
+        )
+        drawerView.showAnimated(snap)
+    }
+
+    private fun clearSessionAt(idx: Int) {
+        if (idx !in sessions.indices) return
+        if (idx == activeSessionIdx) {
+            historyCursor = history.size
+            terminalView.clearLog()
+            terminalView.appendOutput("[ok] cleared session ${idx + 1} scrollback")
+        } else {
+            sessions[idx] = TerminalView.SessionState()
+            terminalView.appendOutput("[ok] cleared session ${idx + 1} scrollback")
+        }
+    }
+
+    private fun closeSessionAt(idx: Int) {
+        if (sessions.size <= 1 || idx !in sessions.indices) return
+        if (idx == activeSessionIdx) {
+            sessions.removeAt(idx)
+            activeSessionIdx = activeSessionIdx.coerceAtMost(sessions.lastIndex)
+            terminalView.loadSession(sessions[activeSessionIdx])
+        } else {
+            sessions.removeAt(idx)
+            if (idx < activeSessionIdx) activeSessionIdx--
+        }
+        terminalView.updateTabStrip(sessions.size, activeSessionIdx)
+        terminalView.appendOutput("[ok] closed session ${idx + 1} (${sessions.size} remaining)")
+    }
+
+    private fun applyPreset(rawId: String) {
+        val id = rawId.trim().lowercase(Locale.ROOT)
+        // Security invariant: presets NEVER weaken gates, lock length, or relock policy!
+        val desc = when (id) {
+            "focus" -> {
+                prefs.themeId = "blood"
+                prefs.zenMode = true
+                prefs.prismBgEnabled = false
+                prefs.cmdTimestamps = false
+                prefs.pinnedHudText = "DEEP FOCUS"
+                prefs.kbSound = "soft"
+                prefs.autoGateGames = true
+                "blood · zen · DEEP FOCUS · soft · games gated"
+            }
+            "comm" -> {
+                prefs.themeId = "crimson"
+                prefs.zenMode = false
+                prefs.prismBgEnabled = true
+                prefs.cmdTimestamps = true
+                prefs.kbSound = "blood"
+                "crimson · prism · timestamps · blood sound"
+            }
+            "dev" -> {
+                prefs.themeId = "hud"
+                prefs.fontScale = "sm"
+                prefs.keyboardMode = "code"
+                prefs.previewBarEnabled = true
+                prefs.kbSound = "mech"
+                "hud · sm · code kb · preview · mech"
+            }
+            "night" -> {
+                prefs.themeId = "ember"
+                prefs.zenMode = true
+                prefs.prismBgEnabled = false
+                prefs.immersiveStatusBar = true
+                prefs.kbSound = "off"
+                "ember · zen · immersive · silent"
+            }
+            "minimal" -> {
+                prefs.themeId = "blood"
+                prefs.zenMode = true
+                prefs.prismBgEnabled = false
+                prefs.cmdTimestamps = false
+                prefs.previewBarEnabled = false
+                prefs.kbPopup = false
+                prefs.kbSound = "off"
+                "blood · zen · no preview/popup · silent"
+            }
+            else -> {
+                terminalView.appendDiagnostic(
+                    ScarletDiagnostics.format(
+                        ScarletDiagnostics.diagnoseUnknownSubcommand(
+                            "preset $rawId", "preset", rawId, listOf("list", "focus", "comm", "dev", "night", "minimal")
+                        )
+                    )
+                )
+                return
+            }
+        }
+        prefs.lastPresetId = id
+        applyPreferences()
+        refreshHudBanner()
+        terminalView.appendOutput("[ok] preset `$id` applied ($desc)")
+    }
+
+    private fun handlePresetCommand(arg: String) {
+        val clean = arg.trim().lowercase(Locale.ROOT)
+        if (clean.isEmpty() || clean == "list") {
+            val cur = prefs.lastPresetId.ifEmpty { "(none)" }
+            terminalView.appendOutput(
+                "presets (active: $cur — never weakens locks/gates):\n" +
+                    "  focus    blood · zen · DEEP FOCUS · games gated\n" +
+                    "  comm     crimson · prism · timestamps · blood\n" +
+                    "  dev      hud · sm · code kb · preview · mech\n" +
+                    "  night    ember · zen · immersive · silent\n" +
+                    "  minimal  blood · zen · pure text · silent\n" +
+                    "usage: preset <focus|comm|dev|night|minimal>"
+            )
+            return
+        }
+        applyPreset(clean)
+    }
+
+    private fun handlePinCommand(arg: String) {
+        val trimmed = arg.trim()
+        val low = trimmed.lowercase(Locale.ROOT)
+        val current = prefs.getPinnedDrawerCommands()
+        when {
+            trimmed.isEmpty() || low == "list" -> {
+                if (current.isEmpty()) {
+                    terminalView.appendOutput(
+                        "pinned drawer commands (using defaults — max ${ScarletPrefs.MAX_PINNED_DRAWER_CMDS}):\n" +
+                            ScarletPrefs.DEFAULT_PINNED_DRAWER_CMDS.withIndex().joinToString("\n") { "  [${it.index + 1}] ${it.value}" } +
+                            "\nusage: pin add <cmd> | pin rm <n|cmd> | pin clear"
+                    )
+                } else {
+                    terminalView.appendOutput(
+                        "pinned drawer commands (${current.size}/${ScarletPrefs.MAX_PINNED_DRAWER_CMDS}):\n" +
+                            current.withIndex().joinToString("\n") { "  [${it.index + 1}] ${it.value}" }
+                    )
+                }
+            }
+            low == "clear" -> {
+                prefs.savePinnedDrawerCommands(emptyList())
+                terminalView.appendOutput("[ok] cleared pinned commands (drawer reverts to safe defaults)")
+            }
+            low.startsWith("add ") -> {
+                val cmd = trimmed.substring(4).trim()
+                if (cmd.isEmpty() || cmd.length > ScarletPrefs.MAX_PINNED_CMD_LEN) {
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(
+                            ScarletDiagnostics.diagnoseInvalidArg(
+                                rawLine = "pin add $cmd",
+                                badTok = cmd.ifEmpty { "<empty>" },
+                                why = "pinned command must be 1..${ScarletPrefs.MAX_PINNED_CMD_LEN} chars.",
+                                hint = "example: pin add msgs wa"
+                            )
+                        )
+                    )
+                    return
+                }
+                if (current.size >= ScarletPrefs.MAX_PINNED_DRAWER_CMDS) {
+                    terminalView.appendOutput("[err] max ${ScarletPrefs.MAX_PINNED_DRAWER_CMDS} pinned commands — run `pin rm <n>` first")
+                    return
+                }
+                if (cmd in current) {
+                    terminalView.appendOutput("[ok] already pinned: $cmd")
+                    return
+                }
+                current.add(cmd)
+                prefs.savePinnedDrawerCommands(current)
+                terminalView.appendOutput("[ok] pinned [${current.size}]: $cmd")
+            }
+            low.startsWith("rm ") -> {
+                val target = trimmed.substring(3).trim()
+                val idx = target.toIntOrNull()?.minus(1)
+                val removed = when {
+                    idx != null && idx in current.indices -> current.removeAt(idx)
+                    else -> {
+                        val pos = current.indexOfFirst { it.equals(target, ignoreCase = true) }
+                        if (pos >= 0) current.removeAt(pos) else null
+                    }
+                }
+                if (removed == null) {
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(
+                            ScarletDiagnostics.diagnoseStaleIndex("pin rm $target", target, "pin list")
+                        )
+                    )
+                } else {
+                    prefs.savePinnedDrawerCommands(current)
+                    terminalView.appendOutput("[ok] unpinned: $removed")
+                }
+            }
+            else -> {
+                terminalView.appendDiagnostic(
+                    ScarletDiagnostics.format(
+                        ScarletDiagnostics.diagnoseUnknownSubcommand(
+                            "pin $trimmed", "pin", trimmed.substringBefore(' '), listOf("list", "add", "rm", "clear")
+                        )
+                    )
+                )
+            }
+        }
     }
 
     private fun maybeAutoRelockByTimeout() {
@@ -897,6 +1154,7 @@ class MainActivity : Activity() {
         val net = actions.networkLabel()
         val (rxBps, txBps) = actions.sampleNetSpeed()
         val speed = actions.formatCompactSpeed(rxBps, txBps, online = (net != "OFF"))
+        lastSpeedLabel = speed
         val audio = actions.audioOutputBadge()
         val ringer = actions.ringerBadge()
         val hotspotOn = actions.isHotspotOn()
@@ -1240,6 +1498,16 @@ class MainActivity : Activity() {
         }
 
         val lowCmd = trimmed.lowercase(Locale.ROOT)
+        if (lowCmd == "preset" || lowCmd.startsWith("preset ")) {
+            val arg = if (trimmed.contains(' ')) trimmed.substringAfter(' ').trim() else ""
+            handlePresetCommand(arg)
+            return
+        }
+        if (lowCmd == "pin" || lowCmd.startsWith("pin ")) {
+            val arg = if (trimmed.contains(' ')) trimmed.substringAfter(' ').trim() else ""
+            handlePinCommand(arg)
+            return
+        }
         if (lowCmd == "copy" || lowCmd.startsWith("copy ")) {
             val arg = if (trimmed.contains(' ')) trimmed.substringAfter(' ').trim() else "last"
             val result = terminalView.getCopyableOutput(arg)

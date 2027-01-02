@@ -67,6 +67,15 @@ class ScarletPrefs(context: Context) {
         private const val KEY_CONTACT_ALIASES_JSON = "contact_aliases_json"
         private const val KEY_CMD_TIMESTAMPS = "cmd_timestamps"
         private const val KEY_PRISM_BG = "prism_bg"
+        private const val KEY_LAST_PRESET = "last_preset"
+        private const val KEY_PINNED_DRAWER_CMDS_JSON = "pinned_drawer_cmds_json"
+
+        val VALID_PRESETS: Set<String> = setOf("focus", "comm", "dev", "night", "minimal", "")
+        const val MAX_PINNED_DRAWER_CMDS = 6
+        const val MAX_PINNED_CMD_LEN = 48
+        val DEFAULT_PINNED_DRAWER_CMDS: List<String> = listOf(
+            "msgs", "df", "copy last", "contact list", "allow-temp list", "cmd ls"
+        )
 
         val PROMPT_PRESETS: List<String> = listOf(">", "$", "₹", "#", "λ", "»", "→", "€", "⚡", "🩸")
 
@@ -238,6 +247,46 @@ class ScarletPrefs(context: Context) {
     var prismBgEnabled: Boolean
         get() = safeBool(KEY_PRISM_BG, true)
         set(value) = prefs.edit().putBoolean(KEY_PRISM_BG, value).apply()
+
+    var lastPresetId: String
+        get() {
+            val v = safeString(KEY_LAST_PRESET, "").trim().lowercase()
+            return if (v in VALID_PRESETS) v else ""
+        }
+        set(value) {
+            val clean = value.trim().lowercase()
+            prefs.edit().putString(KEY_LAST_PRESET, if (clean in VALID_PRESETS) clean else "").apply()
+        }
+
+    fun getPinnedDrawerCommands(): MutableList<String> {
+        val raw = safeString(KEY_PINNED_DRAWER_CMDS_JSON, "")
+        if (raw.isBlank()) return mutableListOf()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val cmd = arr.optString(i, "").trim().replace(Regex("[\\r\\n]+"), " ")
+                if (cmd.isNotEmpty() && cmd.length <= MAX_PINNED_CMD_LEN && cmd !in out) {
+                    out.add(cmd)
+                    if (out.size >= MAX_PINNED_DRAWER_CMDS) break
+                }
+            }
+            out
+        }.getOrElse { mutableListOf() }
+    }
+
+    fun savePinnedDrawerCommands(items: List<String>) {
+        val arr = JSONArray()
+        val seen = mutableSetOf<String>()
+        for (raw in items) {
+            val cmd = raw.trim().replace(Regex("[\\r\\n]+"), " ")
+            if (cmd.isNotEmpty() && cmd.length <= MAX_PINNED_CMD_LEN && seen.add(cmd)) {
+                arr.put(cmd)
+                if (seen.size >= MAX_PINNED_DRAWER_CMDS) break
+            }
+        }
+        prefs.edit().putString(KEY_PINNED_DRAWER_CMDS_JSON, arr.toString()).apply()
+    }
 
     fun getGatedPackages(): MutableSet<String> {
         if (!prefs.contains(KEY_GATED_PACKAGES_JSON)) {

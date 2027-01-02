@@ -170,7 +170,8 @@ class TerminalView(
         "config", "tab new", "tab next", "tab prev", "tab close", "tab clear", "tab clear ", "tab list",
         "theme blood", "theme crimson", "theme ember", "theme sunlight", "theme hud",
         "note", "notes", "code ", "hud ", "hud clear", "timer ",
-        "drawer", "setup", "stats", "diag",
+        "drawer", "preset", "preset list", "preset focus", "preset comm", "preset dev", "preset night", "preset minimal",
+        "pin", "pin list", "pin add ", "pin rm ", "pin clear", "setup", "stats", "diag",
         "sysinfo", "si", "lock", "locklen ", "relock ",
         "clear", "cls", "help", "commands", "cmds", "man ", "cmd", "cmd ls", "cmd cats", "cmd cat ", "cmd add ", "cmd rm ", "cmd run ",
         "cmd seed comm", "cmd seed fin", "cmd seed nav", "cmd seed dev", "cmd seed edu", "cmd seed work", "cmd seed util", "cmd seed all", "cmd --help",
@@ -649,6 +650,26 @@ class TerminalView(
         input = currentInput.toString(),
         cursorIndex = cursorIndex
     )
+
+    /** Lightweight read-only session summary for the drawer (privacy-redacted, max 24 chars). */
+    fun sessionSummary(): Pair<Int, String> = summarizeSessionLines(lines)
+
+    companion object {
+        private val SENSITIVE_PREFIXES = listOf("pass ", "pay ", "reply ", "lock ", "unlock ")
+
+        fun summarizeSessionLines(sessionLines: List<LogLine>): Pair<Int, String> {
+            val count = sessionLines.size
+            val lastCmd = sessionLines.asReversed().firstOrNull { it.isCmd && it.text.isNotBlank() }?.text?.trim()
+            val candidate = lastCmd ?: sessionLines.asReversed().firstOrNull { it.text.isNotBlank() }?.text?.trim()
+            if (candidate.isNullOrBlank()) return count to "idle"
+            val low = candidate.lowercase(java.util.Locale.ROOT)
+            val isSensitive = SENSITIVE_PREFIXES.any { low.startsWith(it) || low.contains(" $it") } ||
+                low.contains("challenge") ||
+                low.contains("locklen")
+            val safe = if (isSensitive) "[redacted]" else candidate.replace(Regex("\\s+"), " ").take(24)
+            return count to safe
+        }
+    }
 
     fun loadSession(state: SessionState) {
         lines.clear()

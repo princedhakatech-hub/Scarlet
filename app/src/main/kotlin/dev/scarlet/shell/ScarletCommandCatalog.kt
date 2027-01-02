@@ -434,9 +434,21 @@ object ScarletCommandCatalog {
         ),
         CommandEntry(
             name = "drawer", args = "", aliases = emptyList(), badge = Badge.INSTANT,
-            summary = "Open the left-edge quick drawer (sessions, notes, config, lock).",
+            summary = "Open the animated quick drawer (presets, sessions, pinned, status, workspace).",
             example = "drawer", example2 = "",
             categoryId = 8, keywords = listOf("sidebar", "menu", "swipe"), actionCodes = listOf(30)
+        ),
+        CommandEntry(
+            name = "preset", args = "[list|focus|comm|dev|night|minimal]", aliases = emptyList(), badge = Badge.INSTANT,
+            summary = "Apply a one-tap workspace preset (never weakens locks or gates).",
+            example = "preset focus", example2 = "preset dev",
+            categoryId = 8, keywords = listOf("mode", "workspace", "focus", "night", "minimal"), actionCodes = listOf(24)
+        ),
+        CommandEntry(
+            name = "pin", args = "[list|add <cmd>|rm <n|cmd>|clear]", aliases = emptyList(), badge = Badge.INSTANT,
+            summary = "Pin up to 6 quick commands to the drawer (synced in backups).",
+            example = "pin add msgs wa", example2 = "pin rm 1",
+            categoryId = 8, keywords = listOf("favorite", "drawer", "shortcut", "quick"), actionCodes = listOf(30)
         ),
         CommandEntry(
             name = "clear", args = "", aliases = listOf("cls"), badge = Badge.INSTANT,
