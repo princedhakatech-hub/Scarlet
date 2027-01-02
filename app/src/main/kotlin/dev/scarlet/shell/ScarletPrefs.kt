@@ -64,6 +64,7 @@ class ScarletPrefs(context: Context) {
         private const val KEY_IMMERSIVE_STATUS_BAR = "immersive_status_bar"
         private const val KEY_TEMP_UNLOCKS_JSON = "temp_unlocks_json"
         private const val KEY_EXPIRED_TEMP_NOTICES_JSON = "expired_temp_notices_json"
+        private const val KEY_CONTACT_ALIASES_JSON = "contact_aliases_json"
 
         val PROMPT_PRESETS: List<String> = listOf(">", "$", "₹", "#", "λ", "»", "→", "€", "⚡", "🩸")
 
@@ -257,6 +258,10 @@ class ScarletPrefs(context: Context) {
 
     fun getAliases(): MutableMap<String, String> = loadJsonMap(KEY_ALIASES_JSON)
     fun saveAliases(map: Map<String, String>) = saveJsonMap(KEY_ALIASES_JSON, map)
+
+    /** Persisted contact nicknames (alias lowercase -> "phone|label"). */
+    fun getContactAliases(): MutableMap<String, String> = loadJsonMap(KEY_CONTACT_ALIASES_JSON)
+    fun saveContactAliases(map: Map<String, String>) = saveJsonMap(KEY_CONTACT_ALIASES_JSON, map)
 
     fun getMacros(): MutableMap<String, String> = loadJsonMap(KEY_MACROS_JSON)
     fun saveMacros(map: Map<String, String>) = saveJsonMap(KEY_MACROS_JSON, map)

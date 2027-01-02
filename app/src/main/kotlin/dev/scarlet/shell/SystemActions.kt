@@ -699,12 +699,15 @@ class SystemActions(private val context: Context) {
     }
 
     fun resolveInstalledApp(query: String): Pair<InstalledApp?, List<InstalledApp>> {
+        val q = query.trim().lowercase(Locale.ROOT)
         val matches = resolveMatches(query)
-        return when {
-            matches.isEmpty() -> null to emptyList()
-            matches.size == 1 -> matches[0] to emptyList()
-            else -> null to matches.take(6)
+        if (matches.isEmpty()) return null to emptyList()
+        // Only auto-execute on exact label or exact package match (never silent substring/fuzzy!)
+        val exact = matches.firstOrNull {
+            it.label.lowercase(Locale.ROOT) == q || it.packageName.lowercase(Locale.ROOT) == q
         }
+        return if (exact != null) exact to emptyList()
+        else null to matches.take(6)
     }
 
     /**

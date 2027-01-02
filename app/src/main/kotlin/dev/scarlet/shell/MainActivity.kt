@@ -47,6 +47,8 @@ class MainActivity : Activity() {
     private var pendingContacts: List<ContactEntry> = emptyList()
     private var pendingContactMsg: String = ""
     private var pendingMode: String = "open"
+    private var pendingTempMins: Int = 0
+    private var pendingContactAliasQuery: String = ""
     private sealed class PendingGate {
         data class LaunchApp(val app: InstalledApp) : PendingGate()
         data object NormalHome : PendingGate()
@@ -348,7 +350,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.19"
+        }.getOrNull() ?: "0.0.20"
         val coreInfo = if (ScarletNative.isNativeReady) {
             "${ScarletNative.coreVersion} (native)"
         } else {
@@ -896,6 +898,7 @@ class MainActivity : Activity() {
 
     private fun switchToSession(targetIdx: Int) {
         if (targetIdx !in sessions.indices || targetIdx == activeSessionIdx) return
+        clearPendingMatches()
         sessions[activeSessionIdx] = terminalView.exportSession()
         activeSessionIdx = targetIdx
         terminalView.loadSession(sessions[activeSessionIdx])
@@ -909,6 +912,7 @@ class MainActivity : Activity() {
                     terminalView.appendOutput("[warn] max 5 sessions open")
                     return
                 }
+                clearPendingMatches()
                 sessions[activeSessionIdx] = terminalView.exportSession()
                 val fresh = TerminalView.SessionState()
                 sessions.add(fresh)
@@ -940,6 +944,7 @@ class MainActivity : Activity() {
                 if (sessions.size <= 1) {
                     terminalView.appendOutput("[warn] cannot close last session")
                 } else {
+                    clearPendingMatches()
                     sessions.removeAt(activeSessionIdx)
                     activeSessionIdx = activeSessionIdx.coerceAtMost(sessions.lastIndex)
                     terminalView.loadSession(sessions[activeSessionIdx])
@@ -976,13 +981,16 @@ class MainActivity : Activity() {
     }
 
     private fun clearPendingMatches() {
-        if (pendingMatches.isNotEmpty() || pendingContacts.isNotEmpty() || pendingShareText != null || pendingConfirmCmd != null || pendingCmdGuide) {
+        if (pendingMatches.isNotEmpty() || pendingContacts.isNotEmpty() || pendingShareText != null || pendingConfirmCmd != null || pendingCmdGuide || pendingPermRetry != null) {
             pendingMatches = emptyList()
             pendingContacts = emptyList()
             pendingContactMsg = ""
+            pendingContactAliasQuery = ""
+            pendingTempMins = 0
             pendingShareText = null
             pendingConfirmCmd = null
             pendingCmdGuide = false
+            pendingPermRetry = null
             pendingMode = "open"
             terminalView.setContextHint(null)
         }
@@ -1226,17 +1234,28 @@ class MainActivity : Activity() {
                     val chosen = pendingContacts[idx]
                     val mode = pendingMode
                     val msg = pendingContactMsg
+                    val aliasHint = pendingContactAliasQuery
                     clearPendingMatches()
-                    executeContactAction(mode, chosen, msg)
+                    if (mode.startsWith("contact_set:")) {
+                        val alias = mode.removePrefix("contact_set:")
+                        saveContactAlias(alias, chosen.phone, chosen.name)
+                    } else {
+                        executeContactAction(mode, chosen, msg, suggestAlias = aliasHint)
+                    }
                 } else if (pendingMatches.isEmpty() || idx !in pendingMatches.indices) {
                     terminalView.appendOutput("[warn] no pending choice #${res.message} (run `open <query>` first)")
                 } else {
                     val chosen = pendingMatches[idx]
                     val mode = pendingMode
+                    val tempMins = pendingTempMins
                     clearPendingMatches()
                     when (mode) {
                         "info" -> handleOpenResult(actions.openAppInfo(chosen.packageName), mode)
                         "gate" -> applyGateChange(add = true, app = chosen)
+                        "temp_allow" -> promptGate(
+                            PendingGate.TempAllowApp(chosen, tempMins.coerceIn(1, 120)),
+                            "TEMP UNLOCK ${tempMins.coerceIn(1, 120)}m: ${chosen.label.lowercase(Locale.ROOT)}"
+                        )
                         "allow" -> {
                             if (actions.isEffectivelyGated(chosen.packageName, prefs.getGatedPackages(), prefs.autoGateGames)) {
                                 promptGate(PendingGate.AllowApp(chosen), "UNLOCK TO ALLOW: ${chosen.label.lowercase(Locale.ROOT)}")
@@ -1591,14 +1610,112 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun saveContactAlias(aliasRaw: String, phone: String, label: String) {
+        val alias = aliasRaw.trim().lowercase(Locale.ROOT)
+        val cleanPhone = ScarletContacts.normalizeNumber(phone)
+        if (alias.isEmpty() || alias.length > 32 || alias.contains(' ') || cleanPhone.isEmpty()) {
+            terminalView.appendOutput("[err] usage: contact set <alias> <number|name>")
+            return
+        }
+        val cleanLabel = label.trim().ifBlank { alias }.take(40)
+        val map = prefs.getContactAliases()
+        map[alias] = "$cleanPhone|$cleanLabel"
+        prefs.saveContactAliases(map)
+        terminalView.appendOutput("[ok] contact alias '$alias' -> $cleanLabel ($cleanPhone)")
+    }
+
+    private fun resolveContactAlias(aliasRaw: String): ContactEntry? {
+        val key = aliasRaw.trim().lowercase(Locale.ROOT)
+        val stored = prefs.getContactAliases()[key] ?: return null
+        val parts = stored.split('|', limit = 2)
+        val phone = parts.getOrNull(0)?.trim().orEmpty()
+        if (phone.isEmpty()) return null
+        val label = parts.getOrNull(1)?.trim().orEmpty().ifBlank { key }
+        return ContactEntry(name = label, phone = phone, isExactMatch = true)
+    }
+
     private fun handleContactCommand(mode: String, target: String, msg: String) {
         val q = target.trim()
+        if (mode == "contact") {
+            val lowerQ = q.lowercase(Locale.ROOT)
+            when {
+                lowerQ == "list" || lowerQ == "ls" -> {
+                    val map = prefs.getContactAliases()
+                    if (map.isEmpty()) {
+                        terminalView.appendOutput("no contact aliases (usage: contact set mom +919876543210)")
+                    } else {
+                        val lines = map.entries.sortedBy { it.key }.joinToString("\n") { (k, v) ->
+                            val p = v.split('|', limit = 2)
+                            "  ${k.padEnd(12)} -> ${p.getOrElse(1) { k }} (${p[0]})"
+                        }
+                        terminalView.appendOutput("contact aliases (${map.size}):\n$lines")
+                    }
+                    return
+                }
+                lowerQ.startsWith("rm ") || lowerQ.startsWith("del ") -> {
+                    val alias = q.substringAfter(' ').trim().lowercase(Locale.ROOT)
+                    val map = prefs.getContactAliases()
+                    if (map.remove(alias) != null) {
+                        prefs.saveContactAliases(map)
+                        terminalView.appendOutput("[ok] removed contact alias '$alias'")
+                    } else terminalView.appendOutput("[err] contact alias not found: $alias")
+                    return
+                }
+                lowerQ.startsWith("set ") -> {
+                    val parts = q.substring(4).trim().split(Regex("\\s+"), limit = 2)
+                    val alias = parts.getOrNull(0)?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                    val targetVal = parts.getOrNull(1)?.trim().orEmpty()
+                    if (alias.isEmpty() || targetVal.isEmpty() || alias.contains(' ')) {
+                        terminalView.appendOutput("[err] usage: contact set <alias> <number|name>")
+                        return
+                    }
+                    if (ScarletContacts.looksLikePhoneNumber(targetVal)) {
+                        saveContactAlias(alias, targetVal, alias)
+                    } else {
+                        if (!ScarletContacts.hasReadContacts(this)) {
+                            pendingPermRetry = Triple("contact_set:$alias", targetVal, "")
+                            requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), REQ_PERM_CONTACTS)
+                            terminalView.appendOutput("[warn] grant Contacts permission to continue `contact set $alias $targetVal`")
+                            return
+                        }
+                        val matches = ScarletContacts.searchContacts(this, targetVal)
+                        when {
+                            matches.isEmpty() -> terminalView.appendOutput("[err] contact not found: $targetVal")
+                            matches.size == 1 && matches[0].isExactMatch -> saveContactAlias(alias, matches[0].phone, matches[0].name)
+                            else -> {
+                                pendingContacts = matches
+                                pendingMode = "contact_set:$alias"
+                                pendingContactMsg = ""
+                                pendingContactAliasQuery = ""
+                                val sb = StringBuilder("pick contact to save as '$alias':\n")
+                                matches.forEachIndexed { i, c -> sb.append("  [${i + 1}] ${c.name} (${c.phone})\n") }
+                                terminalView.appendOutput(sb.toString().trimEnd())
+                                terminalView.setContextHint("save '$alias': pick [1-${matches.size}] or ESC to cancel")
+                            }
+                        }
+                    }
+                    return
+                }
+            }
+        }
+
         if (q.isEmpty()) {
             terminalView.appendOutput("[err] usage: $mode <number|name>")
             return
         }
+        // 1. Check saved contact alias FIRST (exact instant hit!)
+        resolveContactAlias(q)?.let { aliased ->
+            executeContactAction(mode, aliased, msg, suggestAlias = "")
+            return
+        }
+        // 2. Direct phone number
         if (ScarletContacts.looksLikePhoneNumber(q)) {
-            executeContactAction(mode, ContactEntry(q, q), msg)
+            executeContactAction(mode, ContactEntry(q, q, isExactMatch = true), msg, suggestAlias = "")
+            return
+        }
+        if (mode.startsWith("contact_set:")) {
+            val alias = mode.removePrefix("contact_set:")
+            handleContactCommand("contact", "set $alias $q", "")
             return
         }
         if (!ScarletContacts.hasReadContacts(this)) {
@@ -1609,13 +1726,27 @@ class MainActivity : Activity() {
         }
         val matches = ScarletContacts.searchContacts(this, q)
         when {
-            matches.isEmpty() -> terminalView.appendOutput("[err] contact not found: $q")
-            matches.size == 1 -> executeContactAction(mode, matches[0], msg)
+            matches.isEmpty() -> {
+                terminalView.appendOutput(
+                    "[err] contact not found: $q\n" +
+                        "  tip: save permanently with: contact set ${q.lowercase(Locale.ROOT).replace(' ', '_')} <number>"
+                )
+            }
+            // ONLY auto-execute on exact case-insensitive name match — NEVER silently dial a substring hit!
+            matches.size == 1 && matches[0].isExactMatch -> {
+                executeContactAction(mode, matches[0], msg, suggestAlias = "")
+            }
             else -> {
                 pendingContacts = matches
                 pendingMode = mode
                 pendingContactMsg = msg
-                val sb = StringBuilder("matching contacts:\n")
+                pendingContactAliasQuery = q.lowercase(Locale.ROOT).replace(' ', '_')
+                val header = if (matches.size == 1) {
+                    "no exact match for '$q' — confirm target:"
+                } else {
+                    "matching contacts (pick target):"
+                }
+                val sb = StringBuilder("$header\n")
                 matches.forEachIndexed { i, c -> sb.append("  [${i + 1}] ${c.name} (${c.phone})\n") }
                 terminalView.appendOutput(sb.toString().trimEnd())
                 terminalView.setContextHint("pick contact [1-${matches.size}] or ESC to cancel")
@@ -1623,7 +1754,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun executeContactAction(mode: String, c: ContactEntry, msg: String) {
+    private fun executeContactAction(mode: String, c: ContactEntry, msg: String, suggestAlias: String = "") {
         when (mode) {
             "contact" -> terminalView.appendOutput("  name   ${c.name}\n  phone  ${c.phone}")
             "call" -> {
@@ -1644,6 +1775,9 @@ class MainActivity : Activity() {
                     terminalView.appendOutput("opening whatsapp to ${c.name}...")
                 } else terminalView.appendOutput("[err] whatsapp unavailable")
             }
+        }
+        if (suggestAlias.isNotEmpty() && !prefs.getContactAliases().containsKey(suggestAlias)) {
+            terminalView.appendOutput("  tip: remember permanently -> contact set $suggestAlias ${c.phone}")
         }
     }
 
@@ -2003,7 +2137,7 @@ class MainActivity : Activity() {
                 val parts = r.target.split(':', limit = 2)
                 val pkg = parts[0].trim()
                 val scQuery = ScarletRecipes.substituteTemplate(parts.getOrElse(1) { "" }, args, uriEncode = false)
-                if (actions.isEffectivelyGated(pkg, gatedSet, prefs.autoGateGames)) {
+                if (actions.isEffectivelyGated(pkg, gatedSet, prefs.autoGateGames, prefs.getTempUnlocks())) {
                     promptGate(PendingGate.LaunchApp(InstalledApp(actions.appLabelForPackage(pkg), pkg)), "UNLOCK TO OPEN: $pkg")
                     return
                 }
@@ -2012,7 +2146,7 @@ class MainActivity : Activity() {
             }
             "app" -> {
                 val pkg = r.target.trim()
-                if (actions.isEffectivelyGated(pkg, gatedSet, prefs.autoGateGames)) {
+                if (actions.isEffectivelyGated(pkg, gatedSet, prefs.autoGateGames, prefs.getTempUnlocks())) {
                     promptGate(PendingGate.LaunchApp(InstalledApp(actions.appLabelForPackage(pkg), pkg)), "UNLOCK TO OPEN: ${actions.appLabelForPackage(pkg).lowercase(Locale.ROOT)}")
                     return
                 }
@@ -2150,8 +2284,14 @@ class MainActivity : Activity() {
         } else {
             val removed = set.remove(app.packageName)
             prefs.saveGatedPackages(set)
-            if (removed) terminalView.appendOutput("[ok] allowed: $label (opens instantly)")
-            else terminalView.appendOutput("[ok] $label is already ungated")
+            when {
+                actions.isGamePackage(app.packageName) && prefs.autoGateGames ->
+                    terminalView.appendOutput("[warn] $label is auto-gated as a game — run `gate games off` to ungate games")
+                removed ->
+                    terminalView.appendOutput("[ok] allowed: $label (opens instantly)")
+                else ->
+                    terminalView.appendOutput("[ok] $label is already ungated")
+            }
         }
     }
 
@@ -2588,7 +2728,12 @@ class MainActivity : Activity() {
         }
         durRegex.matchEntire(spec)?.let { m ->
             val n = m.groupValues[1].toIntOrNull() ?: 0
-            val secs = if (m.groupValues[2].equals("m", true)) n * 60 else n
+            val isMin = m.groupValues[2].equals("m", true)
+            if ((isMin && n !in 1..1440) || (!isMin && n !in 1..86400)) {
+                terminalView.appendOutput("[err] timer must be 1..1440m or 1..86400s")
+                return
+            }
+            val secs = if (isMin) n * 60 else n
             val (_, msg) = actions.setTimer(secs, label)
             terminalView.appendOutput(msg)
             return
@@ -2697,6 +2842,10 @@ class MainActivity : Activity() {
                     return
                 }
                 val (kind, name, f) = lastListedFiles[idx]
+                if (!f.exists()) {
+                    terminalView.appendOutput("[err] file no longer exists — run `files` to refresh")
+                    return
+                }
                 when (kind) {
                     "note" -> openEditor(name)
                     "script" -> {
@@ -2775,7 +2924,17 @@ class MainActivity : Activity() {
                 }
                 val (single, _) = actions.resolveInstalledApp(query)
                 val map = prefs.getTempUnlocks()
-                val targetPkg = single?.packageName ?: map.keys.firstOrNull { it.contains(query, true) }
+                val qLower = query.lowercase(Locale.ROOT)
+                val targetPkg = when {
+                    single != null && single.packageName in map -> single.packageName
+                    qLower in map -> qLower
+                    else -> {
+                        val matching = map.keys.filter {
+                            it.equals(qLower, true) || actions.appLabelForPackage(it).equals(qLower, true)
+                        }
+                        if (matching.size == 1) matching[0] else null
+                    }
+                }
                 if (targetPkg != null && map.remove(targetPkg) != null) {
                     prefs.saveTempUnlocks(map)
                     ScarletTempReturnReceiver.cancel(this, targetPkg)
@@ -2805,7 +2964,10 @@ class MainActivity : Activity() {
                             "TEMP UNLOCK ${mins}m: ${single.label.lowercase(Locale.ROOT)}"
                         )
                     }
-                    multi.isNotEmpty() -> handleOpenResult(OpenResult.Multiple(multi), "open")
+                    multi.isNotEmpty() -> {
+                        pendingTempMins = mins
+                        handleOpenResult(OpenResult.Multiple(multi), "temp_allow")
+                    }
                     else -> terminalView.appendOutput("[err] app not found: $appQuery")
                 }
             }

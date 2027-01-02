@@ -154,14 +154,20 @@ class ScarletRecipes(private val context: Context) {
             return ScarletNative.validateRecipeId(clean) ?: ID_REGEX.matches(clean)
         }
 
+        private val PLACEHOLDER_REGEX = Regex("\\{(1|2|3|rest)\\}")
+
         fun substituteTemplate(template: String, args: List<String>, uriEncode: Boolean): String {
             val rest = args.joinToString(" ")
             val enc: (String) -> String = { s -> if (uriEncode) Uri.encode(s) else s }
-            return template
-                .replace("{rest}", enc(rest))
-                .replace("{1}", enc(args.getOrElse(0) { "" }))
-                .replace("{2}", enc(args.getOrElse(1) { "" }))
-                .replace("{3}", enc(args.drop(2).joinToString(" ")))
+            return PLACEHOLDER_REGEX.replace(template) { m ->
+                when (m.groupValues[1]) {
+                    "rest" -> enc(rest)
+                    "1" -> enc(args.getOrElse(0) { "" })
+                    "2" -> enc(args.getOrElse(1) { "" })
+                    "3" -> enc(args.drop(2).joinToString(" "))
+                    else -> m.value
+                }
+            }
         }
 
         fun tokenizeArgs(raw: String): List<String> {

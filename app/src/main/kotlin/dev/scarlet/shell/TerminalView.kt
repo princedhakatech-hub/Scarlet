@@ -162,7 +162,7 @@ class TerminalView(
         "alias ", "aliases", "unalias ", "macro ", "macros", "unmacro ",
         "g ", "yt ", "map ", "url ", "qr ", "export", "import",
         "script new ", "script list", "script edit ", "script run ", "script rm ",
-        "call ", "contact ", "sms ", "wa ", "notif", "notif setup", "notif clear",
+        "call ", "contact ", "contact list", "contact set ", "contact rm ", "sms ", "wa ", "notif", "notif setup", "notif clear",
         "msgs", "reply ", "pay", "pay list", "pay status", "pay set ", "gpay", "phonepe", "bharatpe", "paytm", "bhim",
         "scan", "scan gpay", "scan phonepe", "scan paytm", "scan bhim", "scan bharatpe", "qr scan",
         "normal", "home", "gate ", "gate games on", "gate games off",

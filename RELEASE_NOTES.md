@@ -1,9 +1,16 @@
-# SCARLET v0.0.19 — Temp Unlock Windows, Net/Dev/Storage CLI, QS Tiles, Share Router & Blood Core Brain
+# SCARLET v0.0.20 — Real-Device `call mom` Fix, Contact Aliases & Full-App Logical Safety Audit
 
-- **Temporary Unlock Window (`allow-temp`):** `allow-temp <app> <1..120>m` (gated behind the long string) grants a timed unlock, shows a live `TMP <app> MM:SS` countdown in the HUD, schedules `AlarmManager.setAndAllowWhileIdle()` + high-priority expiry notification (`ScarletTempReturnReceiver`), and auto-returns/re-gates on expiry. Includes `allow-temp list` and instant `allow-temp cancel <app>`. Excluded from backup JSON.
-- **Linux Network Tools (`net`, `ip`, `dns`, `ping`):** Background-threaded connectivity summary, local IPv4/IPv6 interfaces, DNS resolution timing, and non-root TCP connect ping (`443`/`80` RTT `min/avg/max` + loss `%`).
-- **Offline Dev & Security Toolkit (`pass`, `hash`, `b64`, `epoch`, `tz`):** CSPRNG password generator (marked `EXTRA_IS_SENSITIVE` on API 33+ and NEVER persisted to `scrollback.json`), `md5`/`sha1`/`sha256`/`sha512`, Base64 encode/decode, Unix epoch converter, and offline timezone converter.
-- **Android Quick-Settings Tiles (`TileService`):** Adds **Scarlet Shell**, **Scarlet Lock**, and **Scarlet Torch** tiles to the Android pull-down shade.
-- **Structured Storage & RAM CLI (`df` / `storage` / `storage clean`):** Clean 5-section ASCII report (Internal, External/SD, RAM, exact Scarlet footprint, and opt-in device app categories via Usage Access) plus safe temp cache cleaner.
-- **Upgraded Share-Sheet Router (`ACTION_SEND`):** Crisp 6-option menu (`[1] note`, `[2] qr`, `[3] clip`, `[4] tx`, `[5] search (g)`, `[6] cancel`) auto-cancelled if you type any other command.
-- **More Core Brain in Blood `0.0.28` (`7/7` `@export`, `9/9` JNI):** Added native `scarlet_validate_recipe_id` (wired into `ScarletRecipes.isValidId()`) and `scarlet_fuzzy_score` (wired into `SystemActions` app matching).
+- **Fixed `call mom` Calling the Wrong Person (3 Root Causes):**
+  - `ScarletContacts.searchContacts()` now scans up to **250** matching rows BEFORE sorting (no longer truncated alphabetically at 12 rows!) and ranks `exact -> word-boundary (\bmom\b) -> prefix -> substring`.
+  - Never silently auto-dials/SMS/WhatsApps a non-exact substring hit (even if `matches.size == 1`)! Always shows `[1] Name (Phone)` confirmation picker unless matched by exact name, contact alias, or direct phone number.
+  - Added persisted **contact nicknames** (`contact set <alias> <num|name>`, `contact list`, `contact rm <alias>`), checked FIRST in `call`/`sms`/`wa`/`contact` and synced in `scarlet-backup.json` (`contact_aliases`).
+- **Full-App Logical Vulnerability Fixes:**
+  - `SystemActions.resolveInstalledApp()` only auto-executes on exact label/package match; non-exact/fuzzy single hits now require `[1]` confirmation across `open`, `info`, `gate`, `allow`, and `allow-temp`.
+  - `ScarletNotifService` (`reply <id>` / `notif clear <id>`) no longer silently falls back to a fresh notification query on stale IDs.
+  - `switchToSession()` & `tab new`/`close` clear pending pickers (`clearPendingMatches()`), and `clearPendingMatches()` clears stale `pendingPermRetry`.
+  - `executeRecipeConfirmed()` passes `tempUnlocks` for `"app"` / `"shortcut"` recipes so `allow-temp` works consistently.
+  - `ScarletRecipes.substituteTemplate()` uses single-pass regex replacement (prevents placeholder injection across args).
+  - `handleAlarmCommand()` guards `remind` duration bounds (`1..1440m` / `1..86400s`) before multiplying to prevent `Int` overflow.
+  - `handleTempAllowCommand("cancel")` prefers exact package/label match over substring `contains()`.
+  - `handleFilesCommand("open")` verifies file existence before launching editor.
+  - `applyGateChange(add = false)` honestly warns when removing an app that remains auto-gated as a game.

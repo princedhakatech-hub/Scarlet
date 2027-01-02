@@ -215,10 +215,10 @@ object ScarletCommandCatalog {
             categoryId = 4, keywords = listOf("phone", "ring", "dial"), actionCodes = listOf(37)
         ),
         CommandEntry(
-            name = "contact", args = "<who>", aliases = emptyList(), badge = Badge.PERM,
-            summary = "Look up a saved contact's name and phone number inline.",
-            example = "contact dad", example2 = "contact alex",
-            categoryId = 4, keywords = listOf("number", "addressbook"), actionCodes = listOf(38)
+            name = "contact", args = "<who> | list | set <alias> <num|name> | rm <alias>", aliases = emptyList(), badge = Badge.PERM,
+            summary = "Look up contacts (exact-match safe) or save permanent nicknames like `mom`.",
+            example = "contact set mom +919876543210", example2 = "contact list",
+            categoryId = 4, keywords = listOf("number", "addressbook", "alias", "nickname", "mom"), actionCodes = listOf(38)
         ),
         CommandEntry(
             name = "sms", args = "<who> <msg>", aliases = emptyList(), badge = Badge.PERM,

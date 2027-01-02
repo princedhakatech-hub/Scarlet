@@ -45,6 +45,10 @@ object ScarletBackup {
         for ((k, v) in prefs.getAliases()) aliasesObj.put(k, v)
         root.put("aliases", aliasesObj)
 
+        val contactAliasesObj = JSONObject()
+        for ((k, v) in prefs.getContactAliases()) contactAliasesObj.put(k, v)
+        root.put("contact_aliases", contactAliasesObj)
+
         val macrosObj = JSONObject()
         for ((k, v) in prefs.getMacros()) macrosObj.put(k, v)
         root.put("macros", macrosObj)
@@ -156,6 +160,24 @@ object ScarletBackup {
             prefs.saveAliases(map)
         }
 
+        var restoredContactAliases = 0
+        root.optJSONObject("contact_aliases")?.let { obj ->
+            val map = mutableMapOf<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val rawKey = keys.next()
+                val k = rawKey.trim().lowercase()
+                val v = obj.optString(rawKey, "").trim()
+                if (map.size < 100 && k.isNotEmpty() && k.length <= 32 && !k.contains(' ') && v.isNotEmpty() && v.length <= 80) {
+                    map[k] = v
+                    restoredContactAliases++
+                } else {
+                    skipped++
+                }
+            }
+            prefs.saveContactAliases(map)
+        }
+
         var restoredMacros = 0
         root.optJSONObject("macros")?.let { obj ->
             val map = mutableMapOf<String, String>()
@@ -210,6 +232,6 @@ object ScarletBackup {
         }
 
         val skipNote = if (skipped > 0) " ($skipped skipped)" else ""
-        return "[ok] restored: $restoredSettings settings, $restoredGates gates, $restoredAliases aliases, $restoredMacros macros, $restoredNotes notes, $restoredScripts scripts, $restoredRecipes recipes$skipNote"
+        return "[ok] restored: $restoredSettings settings, $restoredGates gates, $restoredAliases aliases, $restoredContactAliases contacts, $restoredMacros macros, $restoredNotes notes, $restoredScripts scripts, $restoredRecipes recipes$skipNote"
     }
 }

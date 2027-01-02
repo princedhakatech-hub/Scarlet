@@ -332,7 +332,7 @@ object ScarletNative {
                 "voice", "mic" -> RouteResult(ACTION_VOICE, "", false)
                 "sos" -> RouteResult(ACTION_SOS, "trigger", false)
                 "call" -> RouteResult(ACTION_UNKNOWN, "usage: call <number|name>", false)
-                "contact" -> RouteResult(ACTION_UNKNOWN, "usage: contact <name>", false)
+                "contact" -> RouteResult(ACTION_UNKNOWN, "usage: contact <name> | list | set <alias> <num|name> | rm <alias>", false)
                 "sms", "wa" -> RouteResult(ACTION_UNKNOWN, "usage: sms|wa <who> <msg>", false)
                 "sh" -> RouteResult(ACTION_UNKNOWN, "usage: sh <command>", false)
                 "unalias" -> RouteResult(ACTION_UNKNOWN, "usage: unalias <name>", false)

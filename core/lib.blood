@@ -197,7 +197,7 @@ fn pack_prefixed(action: u64, prefix: [u8], src: [u8], mut out: [u8]) -> u64 {
 // Writes compiled core version into `out`, returning byte count.
 @export("scarlet_core_version")
 pub fn scarlet_core_version(mut out: [u8]) -> u32 {
-    copy_into("blood 0.0.28 / core 0.0.19", mut out).to_u32()
+    copy_into("blood 0.0.28 / core 0.0.20", mut out).to_u32()
 }
 
 // Routes a typed Scarlet command into packed u64 = (action_code << 32) | written_bytes.
@@ -434,7 +434,7 @@ pub fn scarlet_route(raw: [u8], mut out: [u8]) -> u64 {
             return pack(8u64, "usage: call <number|name>", mut out)
         }
         if eq_bytes_ci(tok1, "contact") {
-            return pack(8u64, "usage: contact <name>", mut out)
+            return pack(8u64, "usage: contact <name> | list | set <alias> <num|name> | rm <alias>", mut out)
         }
         if eq_bytes_ci(tok1, "sms") || eq_bytes_ci(tok1, "wa") {
             return pack(8u64, "usage: sms|wa <who> <msg>", mut out)

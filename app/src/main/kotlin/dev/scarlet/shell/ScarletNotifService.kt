@@ -129,8 +129,7 @@ class ScarletNotifService : NotificationListenerService() {
             val svc = instanceRef?.get()
                 ?: return "[warn] notification listener disconnected — reopen `notif setup`"
             val key = synchronized(snapshotLock) { lastShownKeys[indexOneBased] }
-                ?: list(context, packagesFilter = MESSAGING_PKGS).firstOrNull { it.id == indexOneBased }?.key
-                ?: return "[err] message #$indexOneBased not found (run `msgs` or `notif` first)"
+                ?: return "[err] message #$indexOneBased not in current list — run `msgs` or `notif` first"
             return try {
                 val sbn = svc.activeNotifications?.firstOrNull { it.key == key }
                     ?: return "[err] notification #$indexOneBased is no longer active"
@@ -165,7 +164,6 @@ class ScarletNotifService : NotificationListenerService() {
         fun clearIndex(context: Context, indexOneBased: Int): Boolean {
             val svc = instanceRef?.get() ?: return false
             val key = synchronized(snapshotLock) { lastShownKeys[indexOneBased] }
-                ?: list(context).firstOrNull { it.id == indexOneBased }?.key
                 ?: return false
             return runCatching {
                 svc.cancelNotification(key)

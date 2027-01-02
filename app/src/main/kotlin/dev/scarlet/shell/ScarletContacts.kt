@@ -8,14 +8,20 @@ import android.net.Uri
 import android.provider.ContactsContract
 import java.util.Locale
 
-data class ContactEntry(val name: String, val phone: String)
+data class ContactEntry(val name: String, val phone: String, val isExactMatch: Boolean = false)
 
 /**
- * Feature #4: Contacts fuzzy lookup, calling, SMS & WhatsApp helper.
- * Permissions are strictly on-demand: falls back cleanly to ACTION_DIAL / ACTION_SENDTO
- * when CALL_PHONE / SEND_SMS are not granted.
+ * Feature #4 + v0.0.20 safety overhaul: Contacts lookup, calling, SMS & WhatsApp helper.
+ *
+ * v0.0.20 fixes (real vivo V2240 bug: `call mom` calling wrong person):
+ * - Scans up to 250 matching rows BEFORE ranking (never truncates alphabetically at 12 rows!).
+ * - Ranks: exact name -> word-boundary (`\bmom\b`) -> prefix -> substring, then `.take(6)`.
+ * - Marks `isExactMatch` so callers NEVER silently dial/SMS/WA a non-exact substring hit!
+ * - Zero new permissions: falls back cleanly to ACTION_DIAL / ACTION_SENDTO if needed.
  */
 object ScarletContacts {
+
+    private const val MAX_CURSOR_SCAN = 250
 
     fun hasReadContacts(context: Context): Boolean =
         context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
@@ -30,7 +36,7 @@ object ScarletContacts {
         val cleaned = raw.trim().replace(Regex("[\\s\\-()]"), "")
         if (cleaned.isEmpty()) return false
         val digits = cleaned.removePrefix("+")
-        return digits.isNotEmpty() && digits.all { it.isDigit() }
+        return digits.length >= 3 && digits.all { it.isDigit() }
     }
 
     fun normalizeNumber(raw: String): String =
@@ -42,6 +48,7 @@ object ScarletContacts {
         if (q.isEmpty()) return emptyList()
         val results = mutableListOf<ContactEntry>()
         val seen = mutableSetOf<String>()
+        val wordRegex = Regex("\\b${Regex.escape(q)}\\b")
         val proj = arrayOf(
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.NUMBER
@@ -54,24 +61,33 @@ object ScarletContacts {
                 arrayOf("%$q%"),
                 "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
             )?.use { cursor ->
-                while (cursor.moveToNext() && results.size < 12) {
+                var scanned = 0
+                while (cursor.moveToNext() && scanned < MAX_CURSOR_SCAN) {
+                    scanned++
                     val name = cursor.getString(0)?.trim().orEmpty()
                     val num = normalizeNumber(cursor.getString(1).orEmpty())
-                    if (name.isNotEmpty() && num.isNotEmpty() && seen.add("$name|$num")) {
-                        results.add(ContactEntry(name, num))
+                    if (name.isNotEmpty() && num.isNotEmpty() && seen.add("${name.lowercase(Locale.ROOT)}|$num")) {
+                        results.add(ContactEntry(name, num, isExactMatch = name.equals(q, ignoreCase = true)))
                     }
                 }
             }
         }
         return results
-            .sortedBy {
-                val n = it.name.lowercase(Locale.ROOT)
-                when {
-                    n == q -> 0
-                    n.startsWith(q) -> 1
-                    else -> 2
-                }
-            }
+            .sortedWith(
+                compareBy<ContactEntry>(
+                    { entry ->
+                        val n = entry.name.lowercase(Locale.ROOT)
+                        when {
+                            n == q -> 0
+                            wordRegex.containsMatchIn(n) -> 1
+                            n.startsWith(q) -> 2
+                            else -> 3
+                        }
+                    },
+                    { it.name.length },
+                    { it.name.lowercase(Locale.ROOT) }
+                )
+            )
             .take(6)
     }
 
