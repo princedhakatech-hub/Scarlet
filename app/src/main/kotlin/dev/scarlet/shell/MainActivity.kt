@@ -363,7 +363,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.35"
+        }.getOrNull() ?: "0.0.36"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {
@@ -504,7 +504,15 @@ class MainActivity : Activity() {
                 if (granted && retry != null) {
                     handleContactCommand(retry.first, retry.second, retry.third)
                 } else if (!granted) {
-                    terminalView.appendOutput("[warn] Contacts permission denied — numeric calls still work")
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(
+                            ScarletDiagnostics.diagnosePermission(
+                                retry?.first ?: "call",
+                                "READ_CONTACTS",
+                                "setup"
+                            )
+                        )
+                    )
                 }
             }
             REQ_PERM_SOS -> {
@@ -732,9 +740,14 @@ class MainActivity : Activity() {
 
     private fun handleOverlayBack() {
         if (pendingGateAction != null && !prefs.isLocked) {
+            val purpose = pendingGateAction.toString().substringAfter('.').substringBefore('(').lowercase(Locale.ROOT)
             pendingGateAction = null
             showTerminalUnlocked()
-            terminalView.appendOutput("gate cancelled")
+            terminalView.appendDiagnostic(
+                ScarletDiagnostics.format(
+                    ScarletDiagnostics.diagnoseBlockedByGate(purpose, "gate was cancelled before completion.")
+                )
+            )
             return
         }
         if (!isLockVisible() && hasOpenOverlay()) {
@@ -1053,8 +1066,13 @@ class MainActivity : Activity() {
             else -> {
                 if (arg.startsWith("clear ")) {
                     val idx = (arg.removePrefix("clear ").trim().toIntOrNull() ?: 0) - 1
+                    val badIdx = arg.removePrefix("clear ").trim()
                     if (idx !in sessions.indices) {
-                        terminalView.appendOutput("[err] no session #${arg.removePrefix("clear ").trim()} (open: ${sessions.size})")
+                        terminalView.appendDiagnostic(
+                            ScarletDiagnostics.format(
+                                ScarletDiagnostics.diagnoseStaleIndex("tab clear $badIdx", badIdx, "tab list")
+                            )
+                        )
                     } else if (idx == activeSessionIdx) {
                         historyCursor = history.size
                         terminalView.clearLog()
@@ -1066,8 +1084,15 @@ class MainActivity : Activity() {
                     return
                 }
                 val idx = (arg.toIntOrNull() ?: 0) - 1
-                if (idx in sessions.indices) switchToSession(idx)
-                else terminalView.appendOutput("[err] no session #${arg} (open: ${sessions.size})")
+                if (idx !in sessions.indices) {
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(
+                            ScarletDiagnostics.diagnoseUnknownSubcommand(
+                                "tab $arg", "tab", arg, listOf("new", "next", "prev", "clear", "close", "list")
+                            )
+                        )
+                    )
+                }
             }
         }
     }
@@ -2044,10 +2069,10 @@ class MainActivity : Activity() {
     }
 
     private fun printNotifSetupGuide() {
-        terminalView.appendOutput(
-            "[warn] notification access is OFF\n" +
-                "  1. run `notif setup` -> enable 'Scarlet Notifications'\n" +
-                "  2. then run `msgs` (WhatsApp/SMS/Telegram) & `reply <id> <msg>`"
+        terminalView.appendDiagnostic(
+            ScarletDiagnostics.format(
+                ScarletDiagnostics.diagnosePermission("msgs", "Notification Listener ('Scarlet Notifications')", "notif setup")
+            )
         )
     }
 
@@ -2210,14 +2235,30 @@ class MainActivity : Activity() {
                     soundEngine.playKey(ScarletSoundEngine.KEY_ENTER, forcePreview = true)
                     terminalView.appendOutput("[ok] kb sound = $valStr")
                 } else {
-                    terminalView.appendOutput("[err] usage: kb sound ${ScarletSoundEngine.PRESETS.joinToString("|")}")
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(
+                            ScarletDiagnostics.diagnoseInvalidArg(
+                                "kb sound $valStr", valStr,
+                                "unknown sound preset.",
+                                "use: ${ScarletSoundEngine.PRESETS.joinToString(" | ")}"
+                            )
+                        )
+                    )
                 }
             }
             "popup" -> {
                 when (valStr) {
                     "on" -> { prefs.kbPopup = true; applyPreferences(); terminalView.appendOutput("[ok] kb popup = ON") }
                     "off" -> { prefs.kbPopup = false; applyPreferences(); terminalView.appendOutput("[ok] kb popup = OFF") }
-                    else -> terminalView.appendOutput("[err] usage: kb popup on|off")
+                    else -> terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(
+                            ScarletDiagnostics.diagnoseInvalidArg(
+                                "kb popup $valStr", valStr.ifEmpty { "popup" },
+                                "expected 'on' or 'off'.",
+                                "ex: kb popup on"
+                            )
+                        )
+                    )
                 }
             }
             "status" -> {
@@ -3042,10 +3083,32 @@ class MainActivity : Activity() {
         if (kind == "alarm") {
             val m = hhmmRegex.matchEntire(spec)
             if (m == null) {
-                terminalView.appendOutput("[err] usage: alarm <HH:MM> [label]")
+                terminalView.appendDiagnostic(
+                    ScarletDiagnostics.format(
+                        ScarletDiagnostics.diagnoseInvalidArg(
+                            "alarm $spec", spec.ifEmpty { "alarm" },
+                            "expected 24h HH:MM time.",
+                            "ex: alarm 07:30 wake"
+                        )
+                    )
+                )
                 return
             }
-            val (_, msg) = actions.setAlarm(m.groupValues[1].toInt(), m.groupValues[2].toInt(), label)
+            val hh = m.groupValues[1].toInt()
+            val mm = m.groupValues[2].toInt()
+            if (hh !in 0..23 || mm !in 0..59) {
+                terminalView.appendDiagnostic(
+                    ScarletDiagnostics.format(
+                        ScarletDiagnostics.diagnoseInvalidArg(
+                            "alarm $spec", spec,
+                            "time must be 00:00..23:59.",
+                            "ex: alarm 07:30 wake"
+                        )
+                    )
+                )
+                return
+            }
+            val (_, msg) = actions.setAlarm(hh, mm, label)
             terminalView.appendOutput(msg)
             return
         }
@@ -3059,7 +3122,15 @@ class MainActivity : Activity() {
             val n = m.groupValues[1].toIntOrNull() ?: 0
             val isMin = m.groupValues[2].equals("m", true)
             if ((isMin && n !in 1..1440) || (!isMin && n !in 1..86400)) {
-                terminalView.appendOutput("[err] timer must be 1..1440m or 1..86400s")
+                terminalView.appendDiagnostic(
+                    ScarletDiagnostics.format(
+                        ScarletDiagnostics.diagnoseInvalidArg(
+                            "remind $spec", spec,
+                            "duration must be 1..1440m or 1..86400s.",
+                            "ex: remind 15m stretch"
+                        )
+                    )
+                )
                 return
             }
             val secs = if (isMin) n * 60 else n
@@ -3080,9 +3151,16 @@ class MainActivity : Activity() {
             }
             return
         }
-        terminalView.appendOutput(
-            actions.formatUsageStats(prefs.getGatedPackages(), prefs.autoGateGames)
-        )
+        val out = actions.formatUsageStats(prefs.getGatedPackages(), prefs.autoGateGames)
+        if (out.contains("usage access", true) && out.contains("setup", true)) {
+            terminalView.appendDiagnostic(
+                ScarletDiagnostics.format(
+                    ScarletDiagnostics.diagnosePermission("usage", "Usage Access", "usage setup")
+                )
+            )
+        } else {
+            terminalView.appendOutput(out)
+        }
     }
 
     private fun handleClipCommand(arg: String) {
@@ -3293,7 +3371,15 @@ class MainActivity : Activity() {
                 val durRaw = parts.last().lowercase(Locale.ROOT).removeSuffix("m")
                 val mins = durRaw.toIntOrNull()
                 if (mins == null || mins !in 1..120) {
-                    terminalView.appendOutput("[err] duration must be 1..120 minutes (e.g. allow-temp youtube 10m)")
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(
+                            ScarletDiagnostics.diagnoseInvalidArg(
+                                "allow-temp $arg", parts.last(),
+                                "duration must be 1..120 minutes.",
+                                "ex: allow-temp youtube 10m"
+                            )
+                        )
+                    )
                     return
                 }
                 val appQuery = parts.dropLast(1).joinToString(" ").trim()
@@ -3309,7 +3395,9 @@ class MainActivity : Activity() {
                         pendingTempMins = mins
                         handleOpenResult(OpenResult.Multiple(multi), "temp_allow")
                     }
-                    else -> terminalView.appendOutput("[err] app not found: $appQuery")
+                    else -> terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(ScarletDiagnostics.diagnoseAppNotInstalled("allow-temp $arg", appQuery))
+                    )
                 }
             }
         }
@@ -3333,7 +3421,10 @@ class MainActivity : Activity() {
                 val idx = (parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0) - 1
                 val removed = prefs.removeHistoryAt(idx)
                 if (removed == null) {
-                    terminalView.appendOutput("[err] invalid history index (1..${history.size})")
+                    val badId = parts.getOrNull(1)?.trim().orEmpty().ifEmpty { "?" }
+                    terminalView.appendDiagnostic(
+                        ScarletDiagnostics.format(ScarletDiagnostics.diagnoseStaleIndex("history rm $badId", badId, "history"))
+                    )
                 } else {
                     history = prefs.loadHistory()
                     historyCursor = history.size

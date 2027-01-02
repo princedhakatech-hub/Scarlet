@@ -7,10 +7,13 @@ import java.util.Locale
  * Formats mobile-width (38-42 cols) semantic OLED error cards with exact
  * `~~~~` caret underlines aligned directly under the offending token.
  *
- * v0.0.33 audit upgrades:
- * - Fixed bare-domain misclassification (example.com, github.com/..., localhost:8080 -> E105 BareUrl, never E202!).
- * - Sliding viewport window in `format()` so long lines (>38 cols) keep exact caret alignment + true col number.
- * - Added `diagnoseUnknownSubcommand()` for typo-aware subcommand hints (`cmd lss` -> `ls`, `kb sond` -> `sound`).
+ * v0.0.36 counter-audit upgrades:
+ * - Multi-label subdomains, multi-part TLDs, ports & query strings in BARE_URL_REGEX
+ *   (mail.google.com, example.co.in, api.example.com:8443, example.com?q=1 -> E105 BareUrl).
+ * - Case-insensitive `indexOf(..., ignoreCase = true)` across ALL 6 span helpers (COMM.MESH / CMD ADD BAD).
+ * - Escaped quote (`\"`) handling in both quote-parity and unquoted-semicolon scanner.
+ * - Parentheses support in BARE_PHONE_REGEX (`(555) 123-4567`).
+ * - Removed unused `startCol`; uses true leading-whitespace offset on `rawLine`.
  * - Strictly zero third-party deps, zero logging of sensitive values.
  */
 object ScarletDiagnostics {
@@ -35,11 +38,11 @@ object ScarletDiagnostics {
     )
     // Strict TLD allowlist — deliberately excludes recipe categories/names (.go, .tg, .pay, .mesh, .sh, .docs, .incog)
     val BARE_URL_REGEX = Regex(
-        "^(https?://\\S+|www\\.\\S+|localhost(:[0-9]{1,5})?(/\\S*)?|[a-z0-9-]+\\.(com|org|net|io|dev|in|app|co|ai|me|edu|gov|xyz|uk|gg|tv|info|biz|online|site)(/\\S*)?)$",
+        "^(https?://\\S+|www\\.\\S+|localhost(:[0-9]{1,5})?([/?]\\S*)?|(?:[a-z0-9-]+\\.)+(com|org|net|io|dev|in|app|co|ai|me|edu|gov|xyz|uk|gg|tv|info|biz|online|site)(\\.[a-z]{2})?(:[0-9]{1,5})?([/?]\\S*)?)$",
         RegexOption.IGNORE_CASE
     )
     private val BARE_MATH_REGEX = Regex("^[0-9]+(\\.[0-9]+)?\\s*[+\\-*/%^]\\s*[0-9]+(\\.[0-9]+)?([+\\-*/%^().\\s0-9]*)$")
-    private val BARE_PHONE_REGEX = Regex("^\\+?[0-9][0-9\\s-]{7,15}$")
+    private val BARE_PHONE_REGEX = Regex("^\\+?[0-9(][0-9()\\s-]{7,18}$")
 
     private fun seg(text: String, role: TerminalView.SpanRole, bold: Boolean = false) =
         TerminalView.RichSpan(text, role, bold)
@@ -72,24 +75,20 @@ object ScarletDiagnostics {
             Triple(slice, vStart, vLen)
         }
 
-        // Header: [Category] CODE · col N
         out += rline(
             seg("[${d.category}] ${d.code}", TerminalView.SpanRole.BADGE_GATED, true),
             seg(" · col $colDisplay", TerminalView.SpanRole.ALIAS)
         )
-        // Echoed line + aligned ~~~~ caret underline
         if (displayLine.isNotEmpty()) {
             out += rline(seg("  $displayLine", TerminalView.SpanRole.CMD))
             val pad = " ".repeat(2 + visStart)
             val caret = "~".repeat(visLen)
             out += rline(seg(pad + caret, TerminalView.SpanRole.HEADER, true))
         }
-        // why:
         out += rline(
             seg("  why:  ", TerminalView.SpanRole.BADGE_WARN, true),
             seg(d.why, TerminalView.SpanRole.SUMMARY)
         )
-        // try:
         out += rline(
             seg("  try:  ", TerminalView.SpanRole.BADGE_OK, true),
             seg(d.hint, TerminalView.SpanRole.SUMMARY)
@@ -109,20 +108,20 @@ object ScarletDiagnostics {
         val trimmed = rawLine.trim()
         val firstTok = trimmed.substringBefore(' ').trim()
         val firstLower = firstTok.lowercase(Locale.ROOT)
-        val startCol = rawLine.indexOf(firstTok).coerceAtLeast(0)
+        val rawStartCol = rawLine.indexOf(firstTok).coerceAtLeast(0)
 
-        // E109 SyntaxError: unclosed double quote
-        if (trimmed.count { it == '"' } % 2 == 1) {
-            val qIdx = trimmed.lastIndexOf('"').coerceAtLeast(0)
+        // E109 SyntaxError: unclosed double quote (ignoring escaped \")
+        val unclosedIdx = findUnclosedQuoteIndex(trimmed)
+        if (unclosedIdx >= 0) {
             return Diagnostic(
                 code = "E109", category = "SyntaxError",
-                inputLine = trimmed, spanStart = qIdx, spanLen = 1,
+                inputLine = trimmed, spanStart = unclosedIdx, spanLen = 1,
                 why = "unclosed double quote '\"' in command.",
                 hint = "close the quote with '\"' or remove it."
             )
         }
 
-        // E109 SyntaxError: semicolon separator used instead of &&
+        // E109 SyntaxError: semicolon separator used instead of && (respecting escaped \")
         val semiIdx = findUnquotedSemicolon(trimmed)
         if (semiIdx >= 0) {
             return Diagnostic(
@@ -157,7 +156,7 @@ object ScarletDiagnostics {
 
         // E107 BarePhone
         if (BARE_PHONE_REGEX.matches(trimmed) && trimmed.count { it.isDigit() } >= 8) {
-            val compact = trimmed.replace(" ", "").replace("-", "")
+            val compact = trimmed.replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
             return Diagnostic(
                 code = "E107", category = "BarePhone",
                 inputLine = trimmed, spanStart = 0, spanLen = trimmed.length,
@@ -197,7 +196,9 @@ object ScarletDiagnostics {
         val related = if (suggestions.isNotEmpty()) "man ${suggestions.first()} | commands" else "commands | help"
         return Diagnostic(
             code = "E101", category = "CommandNotFound",
-            inputLine = trimmed, spanStart = 0, spanLen = firstTok.length.coerceAtLeast(1),
+            inputLine = if (rawStartCol > 0) rawLine else trimmed,
+            spanStart = rawStartCol,
+            spanLen = firstTok.length.coerceAtLeast(1),
             why = "'$firstTok' is not a built-in command, alias, macro, or recipe.",
             hint = hint,
             related = related
@@ -208,7 +209,6 @@ object ScarletDiagnostics {
     fun diagnoseMissingRecipe(rawLine: String, recipeId: String): Diagnostic {
         val trimmed = rawLine.trim()
         val id = recipeId.trim().lowercase(Locale.ROOT)
-        // Catch bare domains like `example.com`, `github.com/user/repo`, `localhost:8080` BEFORE E202!
         if (BARE_URL_REGEX.matches(trimmed) || BARE_URL_REGEX.matches(id)) {
             return Diagnostic(
                 code = "E105", category = "BareUrl",
@@ -219,7 +219,7 @@ object ScarletDiagnostics {
             )
         }
         val pack = id.substringBefore('.')
-        val col = trimmed.lowercase(Locale.ROOT).indexOf(id).coerceAtLeast(0)
+        val col = trimmed.indexOf(id, ignoreCase = true).coerceAtLeast(0)
         return if (pack in UNSEEDED_STARTER_PACKS) {
             Diagnostic(
                 code = "E201", category = "UnseededPack",
@@ -247,7 +247,7 @@ object ScarletDiagnostics {
         validSubs: List<String>
     ): Diagnostic {
         val trimmed = rawLine.trim()
-        val col = trimmed.indexOf(badSub).coerceAtLeast(0)
+        val col = trimmed.indexOf(badSub, ignoreCase = true).coerceAtLeast(0)
         val suggestions = suggestCommands(badSub.lowercase(Locale.ROOT), validSubs) { q, c -> kotlinFuzzyScore(q, c) }
         val hint = if (suggestions.isNotEmpty()) {
             "did you mean: $verb ${suggestions.joinToString(" | ")} ?"
@@ -266,7 +266,7 @@ object ScarletDiagnostics {
     /** E203 InvalidRecipeId */
     fun diagnoseInvalidRecipeId(rawLine: String, badId: String): Diagnostic {
         val trimmed = rawLine.trim()
-        val col = trimmed.indexOf(badId).coerceAtLeast(0)
+        val col = trimmed.indexOf(badId, ignoreCase = true).coerceAtLeast(0)
         return Diagnostic(
             code = "E203", category = "InvalidRecipeId",
             inputLine = trimmed, spanStart = col, spanLen = badId.length.coerceAtLeast(1),
@@ -279,7 +279,7 @@ object ScarletDiagnostics {
     /** E204 InvalidRecipeType */
     fun diagnoseInvalidRecipeType(rawLine: String, badType: String): Diagnostic {
         val trimmed = rawLine.trim()
-        val col = trimmed.indexOf(badType).coerceAtLeast(0)
+        val col = trimmed.indexOf(badType, ignoreCase = true).coerceAtLeast(0)
         return Diagnostic(
             code = "E204", category = "InvalidRecipeType",
             inputLine = trimmed, spanStart = col, spanLen = badType.length.coerceAtLeast(1),
@@ -304,7 +304,7 @@ object ScarletDiagnostics {
             pkgOrQuery
         }
         val token = recipeId ?: pkgOrQuery
-        val col = trimmed.indexOf(token).coerceAtLeast(0)
+        val col = trimmed.indexOf(token, ignoreCase = true).coerceAtLeast(0)
         val hint = if (recipeId != null) {
             "install it, or rebind: cmd add $recipeId app <pkg>"
         } else {
@@ -340,7 +340,7 @@ object ScarletDiagnostics {
     /** E302 InvalidArgument */
     fun diagnoseInvalidArg(rawLine: String, badTok: String, why: String, hint: String): Diagnostic {
         val trimmed = rawLine.trim()
-        val col = trimmed.indexOf(badTok).coerceAtLeast(0)
+        val col = trimmed.indexOf(badTok, ignoreCase = true).coerceAtLeast(0)
         return Diagnostic(
             code = "E302", category = "InvalidArgument",
             inputLine = trimmed, spanStart = col, spanLen = badTok.length.coerceAtLeast(1),
@@ -363,7 +363,7 @@ object ScarletDiagnostics {
     /** E403 StaleIndex */
     fun diagnoseStaleIndex(rawLine: String, badId: String, refreshCmd: String): Diagnostic {
         val trimmed = rawLine.trim()
-        val col = trimmed.indexOf(badId).coerceAtLeast(0)
+        val col = trimmed.indexOf(badId, ignoreCase = true).coerceAtLeast(0)
         return Diagnostic(
             code = "E403", category = "StaleIndex",
             inputLine = trimmed, spanStart = col, spanLen = badId.length.coerceAtLeast(1),
@@ -383,13 +383,36 @@ object ScarletDiagnostics {
         )
     }
 
+    private fun findUnclosedQuoteIndex(s: String): Int {
+        var inQ = false
+        var lastOpen = -1
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '\\' && i + 1 < s.length && s[i + 1] == '"') {
+                i += 2
+                continue
+            }
+            if (c == '"') {
+                if (!inQ) { inQ = true; lastOpen = i } else { inQ = false; lastOpen = -1 }
+            }
+            i++
+        }
+        return if (inQ) lastOpen else -1
+    }
+
     private fun findUnquotedSemicolon(s: String): Int {
         var inQ = false
-        for (i in s.indices) {
-            when (s[i]) {
-                '"' -> inQ = !inQ
-                ';' -> if (!inQ) return i
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '\\' && i + 1 < s.length && s[i + 1] == '"') {
+                i += 2
+                continue
             }
+            if (c == '"') inQ = !inQ
+            else if (c == ';' && !inQ) return i
+            i++
         }
         return -1
     }
