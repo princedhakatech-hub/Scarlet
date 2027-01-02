@@ -285,18 +285,16 @@ class TerminalView(
             setBackgroundColor(ScarletPalette.BLACK)
         }
         prismBgView = ImageView(context).apply {
-            setImageResource(R.drawable.scarlet_prism_bg)
+            setImageResource(R.drawable.scarlet_prism_art)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            alpha = 0.22f
+            alpha = 0.58f
             isClickable = false
             isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         consoleHost.addView(
             prismBgView,
-            FrameLayout.LayoutParams(dp(212f), dp(212f), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = dp(46f)
-            }
+            FrameLayout.LayoutParams(dp(248f), dp(350f), Gravity.CENTER)
         )
 
         // Natural full-screen CMD/PowerShell ScrollView (scrollback + flowing prompt together!)

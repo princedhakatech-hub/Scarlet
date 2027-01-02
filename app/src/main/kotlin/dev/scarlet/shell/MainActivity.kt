@@ -362,7 +362,7 @@ class MainActivity : Activity() {
 
         val verName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "0.0.27"
+        }.getOrNull() ?: "0.0.28"
         val coreInfo = if (ScarletNative.isNativeReady) "blood native" else "fallback"
         terminalView.appendOutput("SCARLET v$verName  [$coreInfo]")
         if (!ScarletNative.isNativeReady) {

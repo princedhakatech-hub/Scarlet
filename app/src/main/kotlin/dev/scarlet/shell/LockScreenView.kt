@@ -87,17 +87,17 @@ class LockScreenView(
             setBackgroundColor(ScarletPalette.BLACK)
         }
         prismBgView = ImageView(context).apply {
-            setImageResource(R.drawable.scarlet_prism_bg)
+            setImageResource(R.drawable.scarlet_prism_art)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            alpha = 0.16f
+            alpha = 0.42f
             isClickable = false
             isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         centerHost.addView(
             prismBgView,
-            FrameLayout.LayoutParams(dp(180f), dp(180f), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = dp(24f)
+            FrameLayout.LayoutParams(dp(170f), dp(240f), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(20f)
             }
         )
 

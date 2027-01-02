@@ -1,9 +1,8 @@
-# SCARLET v0.0.27 — Scarlet Prism Logo & OLED Watermark
+# SCARLET v0.0.28 — Custom Monolithic Prism Logo & Background
 
-- **Deterministic VectorDrawable (`res/drawable/scarlet_prism_bg.xml`):** Clean symmetrical split-facet Scarlet Prism (~1.4 KB vector XML, zero outer rings, zero raster bloat, transparent background for pure `#000000` OLED blending).
-- **Adaptive Launcher Icon (`ic_launcher_foreground.xml` + `ic_launcher_background.xml`):** Same Scarlet Prism mathematically centered inside the `66×66` safe zone on pure OLED black (zero tip clipping on circle/squircle masks).
-- **Subtle In-App Watermark (`TerminalView` + `LockScreenView`):**
-  - Renders faintly (`alpha = 0.22f`, `212dp`) behind the terminal scrollback upper-middle third ONLY — never behind keyboard keys!
-  - Renders even fainter (`alpha = 0.16f`, `180dp`) above the lock screen challenge box.
-  - Controlled by new **`prism background`** toggle in `[UI]` tab (`ScarletPrefs.prismBgEnabled`, default `true`, synced in `ScarletBackup.kt` as `"prism_bg"`).
-- Zero new permissions, zero third-party deps, pure `#000000` OLED black preserved.
+- **Custom App Icon (`ic_launcher_prism.jpg`, `13 KB`):** Replaced the vector launcher foreground with your custom fractured obsidian-and-crimson prism artwork centered inside the adaptive safe zone (`62%` height on pure `#000000` OLED black; keeps vector `<monochrome>` for Material You themed icons).
+- **Visible In-App OLED Background (`scarlet_prism_art.jpg`, `37.5 KB`):**
+  - Rendered behind the terminal scrollback centered in the open middle (`248×350dp`, **`alpha = 0.58f`**) — clearly visible, moody, and crisp while text remains razor-sharp (never behind keyboard keys!).
+  - Rendered faintly above the lock screen challenge box (`170×240dp`, **`alpha = 0.42f`**).
+  - Controlled by **`prism background`** toggle in Config → `[UI]` (synced in `scarlet-backup.json` as `"prism_bg"`).
+- Pure `#000000` clamped corners — zero gray box artifacts, zero new permissions, only `~50 KB` total asset footprint.
