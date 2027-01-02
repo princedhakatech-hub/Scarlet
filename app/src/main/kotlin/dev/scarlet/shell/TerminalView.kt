@@ -79,6 +79,8 @@ class TerminalView(
 
     private val topBar: LinearLayout
     private val topDivider: View
+    private val telemetryLeft: TextView
+    private val telemetryRight: TextView
     private val tabBarRow: LinearLayout
     private val tabChipsContainer: LinearLayout
     private val tabAddBtn: TextView

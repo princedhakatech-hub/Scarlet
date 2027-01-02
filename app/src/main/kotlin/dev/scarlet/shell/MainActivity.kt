@@ -1739,7 +1739,11 @@ class MainActivity : Activity() {
                         val matches = ScarletContacts.searchContacts(this, targetVal)
                         when {
                             matches.isEmpty() -> terminalView.appendOutput("[err] contact not found: $targetVal")
-                            matches.size == 1 && matches[0].isExactMatch -> saveContactAlias(alias, matches[0].phone, matches[0].name)
+                            matches.size == 1 -> saveContactAlias(alias, matches[0].phone, matches[0].name)
+                            matches.count { it.isExactMatch } == 1 -> {
+                                val exact = matches.first { it.isExactMatch }
+                                saveContactAlias(alias, exact.phone, exact.name)
+                            }
                             else -> {
                                 pendingContacts = matches
                                 pendingMode = "contact_set:$alias"
@@ -1783,6 +1787,7 @@ class MainActivity : Activity() {
             return
         }
         val matches = ScarletContacts.searchContacts(this, q)
+        val exactMatches = matches.filter { it.isExactMatch }
         when {
             matches.isEmpty() -> {
                 terminalView.appendOutput(
@@ -1790,21 +1795,20 @@ class MainActivity : Activity() {
                         "  tip: save permanently with: contact set ${q.lowercase(Locale.ROOT).replace(' ', '_')} <number>"
                 )
             }
-            // ONLY auto-execute on exact case-insensitive name match — NEVER silently dial a substring hit!
-            matches.size == 1 && matches[0].isExactMatch -> {
+            // User preference: single match auto-executes immediately (no confirmation prompt!)
+            matches.size == 1 -> {
                 executeContactAction(mode, matches[0], msg, suggestAlias = "")
+            }
+            // If multiple matches exist but only ONE is an exact name match, act on that exact contact immediately
+            exactMatches.size == 1 -> {
+                executeContactAction(mode, exactMatches[0], msg, suggestAlias = "")
             }
             else -> {
                 pendingContacts = matches
                 pendingMode = mode
                 pendingContactMsg = msg
                 pendingContactAliasQuery = q.lowercase(Locale.ROOT).replace(' ', '_')
-                val header = if (matches.size == 1) {
-                    "no exact match for '$q' — confirm target:"
-                } else {
-                    "matching contacts (pick target):"
-                }
-                val sb = StringBuilder("$header\n")
+                val sb = StringBuilder("matching contacts (pick target):\n")
                 matches.forEachIndexed { i, c -> sb.append("  [${i + 1}] ${c.name} (${c.phone})\n") }
                 terminalView.appendOutput(sb.toString().trimEnd())
                 terminalView.setContextHint("pick contact [1-${matches.size}] or ESC to cancel")

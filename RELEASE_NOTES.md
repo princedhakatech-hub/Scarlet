@@ -10,3 +10,4 @@
   - Minimal empty-session welcome card with 4 clickable shortcuts (`apps`, `msgs`, `pay`, `commands`).
   - Real clickable bottom action bar (`[CONFIG]` · `[GUIDE]` · `[DRAWER]` · `[LOCK]` · `[KB]`) that transforms into contextual buttons (`[1]..[N] [CANCEL]` or `[YES] [NO]`) during pickers/confirmations.
 - **Connectivity Toggle Commands:** Added `wifi on|off`, `data on|off`, `hotspot [on|off]`, `bt on|off`, `airplane`, and `location` — uses Shizuku/rish (`svc`) when installed & permitted, otherwise cleanly opens the exact Android panel/tethering screen with zero fake claims.
+- **Contact Matching Preference:** Restored instant action when a contact search returns a single match (or a single exact match among multiple rows), while keeping `contactAliases` (`contact set/list/rm`) first and the full 250-row ranking.
